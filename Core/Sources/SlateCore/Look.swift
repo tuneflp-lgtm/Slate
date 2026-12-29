@@ -37,7 +37,7 @@ extension Channel {
         "wwe", "redzone", "peacock", "nbcsn", "usa network", "supersport", "arena", "eleven", "viaplay", "bally", "fanduel", "msg", "yes", "nesn", "cricket", "rugby",
     ]
     public var isSport: Bool {
-        !Channel.sportWords.isDisjoint(with: Text.words(name)) || !Channel.sportWords.isDisjoint(with: Text.words(group))
+        !Channel.sportWords.isDisjoint(with: Words.words(name)) || !Channel.sportWords.isDisjoint(with: Words.words(group))
     }
 }
 
@@ -53,5 +53,5 @@ public enum LeagueRank {
         "mens international friendly",
     ]
     private static let map = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-    public static func of(_ league: String) -> Int { map[Text.words(league).joined(separator: " ")] ?? other }
+    public static func of(_ league: String) -> Int { map[Words.words(league).joined(separator: " ")] ?? other }
 }

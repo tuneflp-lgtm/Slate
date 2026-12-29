@@ -72,13 +72,13 @@ public enum ChannelLabel {
         if found == nil { found = anywhere(group) }
         // "CA| FR: RDS" and "CA FRENCH" are French channels from Canada.
         if let f = found, f.country == "Canada" {
-            let words = Set(Text.words(name + " " + group))
+            let words = Set(Words.words(name + " " + group))
             if words.contains("fr") || words.contains("french") || words.contains("rds") || words.contains("tva") {
                 return ("French", "Canada")
             }
         }
         if let f = found, f.country == "USA" {
-            let words = Set(Text.words(name + " " + group))
+            let words = Set(Words.words(name + " " + group))
             if !words.isDisjoint(with: ["deportes", "latino", "latin", "spanish", "espanol", "universo", "telemundo", "unimas", "tudn", "univision"]) {
                 return ("Spanish", "USA")
             }
@@ -91,16 +91,16 @@ public enum ChannelLabel {
         var word = ""
         var opened = false
         for u in s.unicodeScalars.prefix(24) {
-            if Text.isLetter(u) { word.unicodeScalars.append(u); continue }
+            if Words.isLetter(u) { word.unicodeScalars.append(u); continue }
             if word.isEmpty {
                 if u == "[" || u == "(" || u == "|" { opened = true }
                 continue
             }
-            let key = Text.fold(word)
+            let key = Words.fold(word)
             guard let place = codes[key] else { return nil }
             if u == " " {
                 // Needs a separator next, or a word that can only be a place.
-                let rest = s.unicodeScalars.drop { !Text.isLetter($0) }.dropFirst(word.unicodeScalars.count)
+                let rest = s.unicodeScalars.drop { !Words.isLetter($0) }.dropFirst(word.unicodeScalars.count)
                 let next = rest.first { $0 != " " }
                 if let next, "|:-]).•★".unicodeScalars.contains(next) { return place }
                 return !weak.contains(key) && (opened || key.count > 1) ? place : nil
@@ -108,21 +108,21 @@ public enum ChannelLabel {
             if "|:-])/•★._".unicodeScalars.contains(u) { return place }
             return nil
         }
-        if !word.isEmpty, word.unicodeScalars.count == s.unicodeScalars.filter(Text.isLetter).count {
-            return codes[Text.fold(word)]
+        if !word.isEmpty, word.unicodeScalars.count == s.unicodeScalars.filter(Words.isLetter).count {
+            return codes[Words.fold(word)]
         }
         return nil
     }
 
     static func anywhere(_ s: String) -> Place? {
-        for w in Text.words(s) where !weak.contains(w) {
+        for w in Words.words(s) where !weak.contains(w) {
             if let p = codes[w] { return p }
         }
         return nil
     }
 
     public static func quality(_ name: String) -> Quality {
-        let w = Text.words(name)
+        let w = Words.words(name)
         var best = Quality.unknown
         for t in w {
             let q: Quality
@@ -139,7 +139,7 @@ public enum ChannelLabel {
     }
 
     static func isAdult(_ c: Channel) -> Bool {
-        let words = Text.words(c.group)
-        return words.contains { ["xxx", "adult", "adults", "18", "porn", "erotic"].contains($0) } || Text.words(c.name).contains("xxx")
+        let words = Words.words(c.group)
+        return words.contains { ["xxx", "adult", "adults", "18", "porn", "erotic"].contains($0) } || Words.words(c.name).contains("xxx")
     }
 }

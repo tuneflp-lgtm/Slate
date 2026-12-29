@@ -1,6 +1,6 @@
 import SwiftUI
 import AVKit
-import MobileVLCKit
+@preconcurrency import MobileVLCKit
 import SlateCore
 
 /// Plays a channel. Apple's player comes first because it starts fast, saves battery and supports AirPlay and the small window.

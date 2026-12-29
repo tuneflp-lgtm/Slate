@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Text {
+public enum Words {
     @inline(__always) static func isLetter(_ u: Unicode.Scalar) -> Bool {
         (u.value >= 65 && u.value <= 90) || (u.value >= 97 && u.value <= 122) || u.value >= 0xC0 && u.properties.isAlphabetic
     }

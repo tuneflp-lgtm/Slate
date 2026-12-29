@@ -70,7 +70,7 @@ public final class GuideParser: NSObject, XMLParserDelegate {
         switch name {
         case "programme":
             cur = nil
-            let ch = Text.fold(a["channel"] ?? "")
+            let ch = Words.fold(a["channel"] ?? "")
             guard let to = keep[ch], let s = Self.date(a["start"] ?? ""), let e = Self.date(a["stop"] ?? ""),
                   e > from, s < to else { return }
             cur = Programme(channel: ch, start: s, end: e, title: "")

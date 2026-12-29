@@ -6,7 +6,7 @@ public enum LinkReason: Int, Codable, Sendable, Comparable {
     public static func < (a: LinkReason, b: LinkReason) -> Bool { a.rawValue < b.rawValue }
 }
 
-public struct Link: Codable, Hashable, Sendable {
+public struct GameLink: Codable, Hashable, Sendable {
     public var channel: String
     public var reason: LinkReason
     public init(channel: String, reason: LinkReason) { self.channel = channel; self.reason = reason }
@@ -21,7 +21,7 @@ public struct Unclear: Codable, Hashable, Sendable, Identifiable {
 }
 
 public struct Links: Codable, Sendable, Equatable {
-    public var games: [String: [Link]] = [:]
+    public var games: [String: [GameLink]] = [:]
     public var unclear: [Unclear] = []
     public init() {}
 }
@@ -123,7 +123,7 @@ public struct Matcher {
     private mutating func add(_ t: Team, _ ti: Int, sport: Sport) {
         var seen = Set<[String]>()
         func put(_ s: String, strong: Bool) {
-            var w = Text.words(s)
+            var w = Words.words(s)
             // "FC Barcelona" and "Arsenal FC" are written both ways.
             let core = w.filter { !["fc", "cf", "afc", "sc", "ac", "cd", "club", "the"].contains($0) }
             if !core.isEmpty && core.count < w.count { insert(core, strong) }
@@ -136,7 +136,7 @@ public struct Matcher {
             index[w[0], default: []].append(Alias(words: w, team: ti, strong: ok))
         }
         put(t.name, strong: true)
-        for n in Self.nicknames[Text.fold(t.name)] ?? [] { put(n, strong: true) }
+        for n in Self.nicknames[Words.fold(t.name)] ?? [] { put(n, strong: true) }
         put(t.short, strong: true)
         if !t.nick.isEmpty { put(t.nick, strong: true) }
         // "Boston v Miami" is only trusted when both sides fit the same game.
@@ -172,7 +172,7 @@ public struct Matcher {
         // Only shared names, such as two cities. Fine when a single game fits, or the league is named.
         guard !maybe.isEmpty, Self.saysVersus(text, words) else { return [] }
         if maybe.count > 1 {
-            let around = words.union(Text.words(group))
+            let around = words.union(Words.words(group))
             maybe = maybe.filter { !(Self.leagueWords[games[$0].sport] ?? []).isDisjoint(with: around) }
         }
         return maybe.count == 1 ? Array(maybe) : []
@@ -203,13 +203,13 @@ public struct Matcher {
 
     /// Keeps a women's or youth channel away from the men's game of the same clubs, and the other way round.
     private func sameKind(_ g: Game, _ words: Set<String>) -> Bool {
-        let own = Set(Text.words(g.league + " " + (g.a?.name ?? "") + " " + (g.b?.name ?? "")))
+        let own = Set(Words.words(g.league + " " + (g.a?.name ?? "") + " " + (g.b?.name ?? "")))
         return own.isDisjoint(with: Self.womenWords) == words.isDisjoint(with: Self.womenWords)
             && own.isDisjoint(with: Self.youthWords) == words.isDisjoint(with: Self.youthWords)
     }
 
     /// Settings key for an answer. The channel's text is used, because event channels are renamed for every game.
-    public static func answerKey(_ channelName: String) -> String { Text.words(channelName).joined(separator: " ") }
+    public static func answerKey(_ channelName: String) -> String { Words.words(channelName).joined(separator: " ") }
 
     static let noise: Set<String> = ["hd", "fhd", "uhd", "4k", "8k", "sd", "hevc", "h265", "h264", "raw", "1080p", "720p", "1080", "720", "50fps", "60fps", "vip", "backup", "east", "west", "feed"]
 
@@ -237,9 +237,9 @@ public struct Matcher {
         var stations: [String: [Int]] = [:]
         for (i, g) in games.enumerated() {
             for b in g.broadcasts {
-                let f = Text.fold(b)
+                let f = Words.fold(b)
                 if Self.apps.contains(f) || f.contains("league pass") || f.contains(".com") { continue }
-                stations[Text.words(Self.broadcasterNames[f] ?? f).joined(separator: " "), default: []].append(i)
+                stations[Words.words(Self.broadcasterNames[f] ?? f).joined(separator: " "), default: []].append(i)
             }
         }
         // Events without two teams go by their own name.
@@ -249,8 +249,8 @@ public struct Matcher {
         var byGuide: [String: [String]] = [:]
 
         for c in channels {
-            if !c.guideID.isEmpty { byGuide[Text.fold(c.guideID), default: []].append(c.id) }
-            let words = Text.words(c.name)
+            if !c.guideID.isEmpty { byGuide[Words.fold(c.guideID), default: []].append(c.id) }
+            let words = Words.words(c.name)
             if words.isEmpty { continue }
             if !answers.isEmpty, let a = answers[words.joined(separator: " ")] {
                 if let g = ids[a] { add(g, c.id, .answer); continue }
@@ -272,7 +272,7 @@ public struct Matcher {
             // One team only.
             let strong = found.filter(\.value).keys
             guard !strong.isEmpty else { continue }
-            let around = set.union(Text.words(c.group))
+            let around = set.union(Words.words(c.group))
             var options: [Int] = []
             for t in strong {
                 for g in plays[t] where games[g].state != .over && sameKind(games[g], set) && !options.contains(g) { options.append(g) }
@@ -290,7 +290,7 @@ public struct Matcher {
         // The TV guide: a programme that names both teams, on air around the start.
         for p in programmes {
             guard let owners = byGuide[p.channel] else { continue }
-            let words = Text.words(p.title)
+            let words = Words.words(p.title)
             let set = Set(words)
             if !set.isDisjoint(with: Self.replayWords) { continue }
             var hits = pair(teams(in: words), words: set, text: p.title)
@@ -303,7 +303,7 @@ public struct Matcher {
         var out = Links()
         let linked = Set(best.values.flatMap(\.keys))
         for (g, list) in best {
-            out.games[games[g].id] = list.map { Link(channel: $0.key, reason: $0.value) }
+            out.games[games[g].id] = list.map { GameLink(channel: $0.key, reason: $0.value) }
                 .sorted { ($0.reason, $0.channel) < ($1.reason, $1.channel) }
         }
         out.unclear = unclear.filter { !linked.contains($0.channel) }
@@ -312,7 +312,7 @@ public struct Matcher {
 
     /// Word sets that name an event. Any one of them is enough.
     private func soloWords(_ g: Game) -> [Set<String>] {
-        let w = Text.words(g.title)
+        let w = Words.words(g.title)
         switch g.sport {
         case .ufc:
             // "UFC 310" is certain. For "UFC Fight Night: Rodriguez vs. Garcia" use both names.

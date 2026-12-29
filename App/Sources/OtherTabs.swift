@@ -172,21 +172,15 @@ struct ChannelsView: View {
             if Task.isCancelled { return }
             let all = app.allowed
             let r = await Task.detached(priority: .userInitiated) { () -> [Channel] in
-                let w = Text2.words(q)
+                let w = Words.words(q)
                 return Array(all.lazy.filter { c in
-                    let n = Text2.fold(c.name)
+                    let n = Words.fold(c.name)
                     return w.allSatisfy { n.contains($0) }
                 }.prefix(500))
             }.value
             if !Task.isCancelled { found = r; searched = q }
         }
     }
-}
-
-/// The core's text helpers. SwiftUI also has a type called Text.
-enum Text2 {
-    static func words(_ s: String) -> [String] { SlateCore.Text.words(s) }
-    static func fold(_ s: String) -> String { SlateCore.Text.fold(s) }
 }
 
 struct ChannelRow: View {
@@ -215,7 +209,7 @@ struct TeamsView: View {
     @State private var query = ""
 
     var body: some View {
-        let q = Text2.fold(query)
+        let q = Words.fold(query)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Header(title: "My teams").padding(.top, 8)
@@ -243,7 +237,7 @@ struct TeamsView: View {
 
     private func teams(_ l: TableLeague, _ q: String) -> [Team] {
         (app.tables[l.path] ?? []).flatMap(\.rows).map(\.team)
-            .filter { q.isEmpty ? !app.follows($0) : Text2.fold($0.name).contains(q) }
+            .filter { q.isEmpty ? !app.follows($0) : Words.fold($0.name).contains(q) }
             .sorted { $0.name < $1.name }
     }
 }

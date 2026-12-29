@@ -137,7 +137,7 @@ final class AppModel {
     /// Channels for a game, best first.
     func streams(_ g: Game) -> [Channel] {
         let cap = (Path.shared.onCellular ? prefs.cellQuality : prefs.wifiQuality).quality
-        func rank(_ l: Link, _ c: Channel) -> [Int] {
+        func rank(_ l: GameLink, _ c: Channel) -> [Int] {
             let reason = l.reason == .answer ? 0 : l.reason.rawValue
             let tongue = c.language == prefs.commentary ? 0 : c.language.isEmpty ? 1 : 2
             let tooBig = c.quality > cap ? 1 : 0
@@ -270,7 +270,7 @@ final class AppModel {
 
     /// What the channel is showing: a linked game, or the TV guide.
     func now(_ c: Channel) -> String {
-        c.guideID.isEmpty ? c.group : (onAir[Text.fold(c.guideID)] ?? c.group)
+        c.guideID.isEmpty ? c.group : (onAir[Words.fold(c.guideID)] ?? c.group)
     }
 
     // MARK: Sync
@@ -316,8 +316,8 @@ final class AppModel {
         let near = now.addingTimeInterval(8 * 3600), far = now.addingTimeInterval(TimeInterval(prefs.guideDays) * 86400)
         // The full guide is only kept for sport channels. The others only need "on now".
         var keep: [String: Date] = [:]
-        for c in allowed where !c.guideID.isEmpty { keep[Text.fold(c.guideID)] = near }
-        for c in sports where !c.guideID.isEmpty { keep[Text.fold(c.guideID)] = far }
+        for c in allowed where !c.guideID.isEmpty { keep[Words.fold(c.guideID)] = near }
+        for c in sports where !c.guideID.isEmpty { keep[Words.fold(c.guideID)] = far }
         guard !keep.isEmpty else { return }
         var all: [Programme] = []
         var ok = false
