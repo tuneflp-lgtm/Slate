@@ -1,0 +1,65 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VLC_URL: https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.3-319ed2c0-79128878.tar.xz
+  VLC_SHA: 0d04059906962ddc9a7bd1ebaa12e1f9ae85eb2466116a97a2f46886dd27a0a9
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path Core
+  app:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: Vendor
+          key: vlc-${{ env.VLC_SHA }}
+      - name: Get VLC
+        run: |
+          [ -d Vendor/MobileVLCKit.xcframework ] && exit 0
+          curl -fsSL --retry 3 -o vlc.tar.xz "$VLC_URL"
+          echo "$VLC_SHA  vlc.tar.xz" | shasum -a 256 -c
+          mkdir -p unpacked Vendor && tar -xf vlc.tar.xz -C unpacked
+          mv "$(find unpacked -name MobileVLCKit.xcframework -maxdepth 3 | head -1)" Vendor/
+          rm -rf vlc.tar.xz unpacked
+      - run: ls Vendor/MobileVLCKit.xcframework && file Vendor/MobileVLCKit.xcframework/*/MobileVLCKit.framework/MobileVLCKit
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Slate.xcodeproj -scheme Slate -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build > build.log 2>&1 \
+            || { grep -E "error:|warning: unre|Undefined|ld:" build.log | sort -u | head -80; tail -20 build.log; exit 1; }
+          grep -E "App/Sources.*warning:" build.log | sort -u | head -40 || true
+      - name: Make the app file
+        run: |
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Slate.app Payload/
+          zip -qry Slate.ipa Payload
+          ls -lh Slate.ipa; ls Payload/Slate.app Payload/Slate.app/Frameworks || true
+      - uses: actions/upload-artifact@v4
+        with: { name: Slate, path: Slate.ipa }
+  release:
+    needs: [test, app]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: Slate }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" Slate.ipa --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Slate 0.1 (${{ github.run_number }})" --notes "Unsigned app file. Sideload it with SideStore, AltStore or Sideloadly. Needs iOS 17 or later."
