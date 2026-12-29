@@ -174,7 +174,7 @@ struct ImportButton<Label: View>: View {
                         FilePicker.shared.pick { u in if let f = Incoming(u) { file = f } else { bad = true } }
                     }
                 }
-                Button("Paste links") { file = Incoming(name: "Pasted links", kind: .nothing, data: Data()) }
+                Button("Paste logins or links") { file = Incoming(name: "Pasted text", kind: .nothing, data: Data()) }
             }
             .sheet(item: $file) { ImportSheet(file: $0) }
             .alert("That file could not be opened.", isPresented: $bad) {}
@@ -232,17 +232,17 @@ struct ImportSheet: View {
                         }
                     }
                 } else if file.data.isEmpty {
-                    Text("Paste your links here, one per line. A login link that contains get.php works too.").font(.body(15)).foregroundStyle(Color.soft)
-                    TextField("", text: $pasted, prompt: Text("http://example.com/get.php?…").foregroundStyle(Color.soft), axis: .vertical)
+                    Text("Paste your logins or links here. Logins go as Server, Username and Password on their own lines, with the name above. Links go one per line.").font(.body(15)).foregroundStyle(Color.soft)
+                    TextField("", text: $pasted, prompt: Text("My playlist\nServer: http://example.com\nUsername: me\nPassword: secret").foregroundStyle(Color.soft), axis: .vertical)
                         .lineLimit(5...12).font(.body(16, .medium)).foregroundStyle(Color.ink).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .padding(14).background(Color.chip, in: RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Links")
                     if !error.isEmpty { Text(error).font(.body(15)).foregroundStyle(Color(hex: 0xFF9A5C)) }
                     button("Continue", ready: !pasted.isEmpty) {
                         let t = ImportFile.links(pasted)
-                        if t.playlists.isEmpty { error = "No link was found in that text. A link starts with http:// or https://" } else { opened = t }
+                        if t.playlists.isEmpty { error = "No login or link was found in that text. A login needs a Server, a Username and a Password line." } else { opened = t }
                     }
                 } else {
-                    Note("Slate found no playlist in this file. It can read a Slate export, an M3U file, or a text or Word file with one link per line. You can also go back and paste the links.")
+                    Note("Slate found no playlist in this file. It can read a Slate export, an M3U file, or a text or Word file with logins or links in it. You can also go back and paste them.")
                 }
             }
             .padding(20).padding(.top, 10)
@@ -303,7 +303,7 @@ struct TransferPage: View {
         }
         VStack(alignment: .leading, spacing: 14) {
             Text("Import").font(.head(26)).foregroundStyle(Color.ink)
-            Text("Opens a Slate export, a text file with one link per line, or an M3U file.").font(.body(15)).foregroundStyle(Color.soft)
+            Text("Opens a Slate export, a text or Word file with logins or links, or an M3U file.").font(.body(15)).foregroundStyle(Color.soft)
             ImportButton { Text("Choose a file").font(.body(17, .semibold)).foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 52).background(Color.chip, in: Capsule()) }
         }
         .onDisappear { clear() }

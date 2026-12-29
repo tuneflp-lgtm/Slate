@@ -714,7 +714,7 @@ enum Demo {
         if what == "Guide" { app.tab = .channels; app.showGuide = true }
         if what == "Found networks" { app.showNetworks = true }
         if what == "Import" {
-            app.incoming = Incoming(name: "My links.txt", kind: ImportFile.read(Data("Main: http://example.com:8080/get.php?username=me&password=x\nhttps://example.org/list.m3u".utf8)), data: Data())
+            app.incoming = Incoming(name: "My links.txt", kind: ImportFile.read(Data("Home TV\nServer: http://example.com\nUsername: me\nPassword: x\n\nWork TV\nServer: http://example.com\nUsername: you\nPassword: y\n\nhttps://example.org/list.m3u".utf8)), data: Data())
         }
         try? await Task.sleep(for: .seconds(2))
         let g = app.games.first { app.hasStream($0) }

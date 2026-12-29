@@ -92,23 +92,82 @@ public enum ImportFile {
         return t.playlists.isEmpty ? .nothing : .found(t)
     }
 
-    /// One link a line. Text before a link names the playlist. A TV guide link belongs to the playlist above it.
+    private static let fields: [String: WritableKeyPath<Login, String>] = {
+        var d: [String: WritableKeyPath<Login, String>] = [:]
+        for k in ["server", "server url", "server address", "url", "host", "hostname", "portal", "portal url", "dns", "address", "link"] { d[k] = \.server }
+        for k in ["username", "user", "user name", "login", "id"] { d[k] = \.user }
+        for k in ["password", "pass", "pw", "pwd"] { d[k] = \.password }
+        return d
+    }()
+    private struct Login { var name = "", server = "", user = "", password = "" }
+
+    /// "Server: http://a.tv" gives the field and its value.
+    private static func field(_ line: String) -> (WritableKeyPath<Login, String>, String)? {
+        guard let at = line.firstIndex(where: { $0 == ":" || $0 == "=" || $0 == "：" }) else { return nil }
+        let key = Words.words(String(line[..<at])).joined(separator: " ")
+        guard let f = fields[key] else { return nil }
+        return (f, line[line.index(after: at)...].trimmingCharacters(in: CharacterSet(charactersIn: "* \t\u{a0}")))
+    }
+
+    /// Reads links, one a line, and logins written as "Server:", "Username:" and "Password:" lines.
+    /// Text before a link, or on the line above, names the playlist. A TV guide link belongs to the playlist above it.
     public static func links(_ text: String) -> Transfer {
         var out = Transfer()
-        for raw in text.split(whereSeparator: \.isNewline) {
-            guard let at = raw.range(of: #"https?://\S+"#, options: [.regularExpression, .caseInsensitive]) else { continue }
-            let link = raw[at].trimmingCharacters(in: CharacterSet(charactersIn: "\"'<>,;"))
-            let title = raw[..<at.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'<>,;:|=-\u{feff}"))
-            let path = URLComponents(string: link)?.path.lowercased() ?? ""
-            if path.hasSuffix("xmltv.php") || path.hasSuffix(".xml") || path.hasSuffix(".xml.gz") {
-                if !out.playlists.isEmpty { out.playlists[out.playlists.count - 1].guide = link }
-                continue
-            }
-            var i = Transfer.Item()
-            i.name = title
-            if let x = Xtream(m3uLink: link) { i.server = x.server; i.user = x.user; i.password = x.password } else { i.link = link }
+        var cur = Login()
+        var title = "", lastServer = ""
+
+        func add(_ i: Transfer.Item) {
             if !out.playlists.contains(where: { $0.same(i) }) { out.playlists.append(i) }
         }
+        func link(_ l: String, _ name: String) {
+            var i = Transfer.Item()
+            i.name = name
+            if let x = Xtream(m3uLink: l) { i.server = x.server; i.user = x.user; i.password = x.password } else { i.link = l }
+            add(i)
+        }
+        // Ends the login that is being read.
+        func close() {
+            defer { cur = Login() }
+            if !cur.user.isEmpty && !cur.password.isEmpty {
+                // Several logins can share the server named once at the top.
+                let server = cur.server.isEmpty ? lastServer : cur.server
+                guard !server.isEmpty else { return }
+                let x = Xtream(server: server, user: cur.user, password: cur.password)
+                var i = Transfer.Item()
+                i.name = cur.name; i.server = x.server; i.user = x.user; i.password = x.password
+                add(i)
+                lastServer = server
+            } else if cur.user.isEmpty && cur.password.isEmpty && !cur.server.isEmpty {
+                let path = cur.server.contains("://") ? URLComponents(string: cur.server)?.path ?? "" : ""
+                if path.count > 1 { link(cur.server, cur.name) } else { lastServer = cur.server }
+            }
+        }
+
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\u{a0}\u{feff}*•"))
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if let (key, value) = field(line), !value.isEmpty {
+                if !cur[keyPath: key].isEmpty { close() }
+                if cur.server.isEmpty && cur.user.isEmpty && cur.password.isEmpty { cur.name = title; title = "" }
+                cur[keyPath: key] = value
+                continue
+            }
+            close()
+            guard let at = line.range(of: #"https?://\S+"#, options: [.regularExpression, .caseInsensitive]) else {
+                title = line.trimmingCharacters(in: CharacterSet(charactersIn: " :-=*"))
+                continue
+            }
+            let l = line[at].trimmingCharacters(in: CharacterSet(charactersIn: "\"'<>,;"))
+            let before = line[..<at.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'<>,;:|=-"))
+            let path = URLComponents(string: l)?.path.lowercased() ?? ""
+            if path.hasSuffix("xmltv.php") || path.hasSuffix(".xml") || path.hasSuffix(".xml.gz") {
+                if !out.playlists.isEmpty { out.playlists[out.playlists.count - 1].guide = l }
+                continue
+            }
+            link(l, before.isEmpty ? title : before)
+            title = ""
+        }
+        close()
         return out
     }
 }

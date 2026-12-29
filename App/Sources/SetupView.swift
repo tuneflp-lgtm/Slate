@@ -12,7 +12,7 @@ struct SetupView: View {
                 ImportButton {
                     HStack(spacing: 12) {
                         Image(systemName: "square.and.arrow.down").font(.system(size: 19, weight: .semibold)).foregroundStyle(Color.accent)
-                        RowText(title: "Import from a file", detail: "A Slate export, a list of links or an M3U file")
+                        RowText(title: "Import from a file", detail: "A Slate export, a list of logins or links, or an M3U file")
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
                     }
                     .padding(14).background(Color.card, in: RoundedRectangle(cornerRadius: 18))

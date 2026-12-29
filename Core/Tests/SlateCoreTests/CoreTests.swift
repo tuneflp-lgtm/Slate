@@ -366,4 +366,13 @@ final class LookTests: XCTestCase {
         XCTAssertNil(ZipPart.find("word/document.xml", in: Data("PK nothing at all in here, honest".utf8)))
         guard case .found = ImportFile.read("https://b.tv/x.m3u".data(using: .utf16)!) else { return XCTFail() }
     }
+
+    func testImportLogins() {
+        func f(_ s: String) -> [String] { ImportFile.links(s).playlists.map { "\($0.name)|\($0.server)|\($0.user)|\($0.password)|\($0.link)" } }
+        XCTAssertEqual(f("One 4K\nServer: https://live.example.com\nUsername: joe.one\nPassword: p:1=x\n\nTwo TV\r\nServer: https://live.example.com\r\nUsername: joe.two\r\nPassword: p2\r\n"),
+                       ["One 4K|https://live.example.com|joe.one|p:1=x|", "Two TV|https://live.example.com|joe.two|p2|"])
+        XCTAssertEqual(f("Host = a.tv:80\n\nHome\nuser: a\npass: b\nWork\nuser: c\npass: d\nEPG: http://g.tv/x.xml"), ["Home|http://a.tv:80|a|b|", "Work|http://a.tv:80|c|d|"])
+        XCTAssertEqual(f("**URL:** http://a.tv/get.php?username=u&password=v\nMine\nhttp://b.tv/l.m3u"), ["|http://a.tv|u|v|", "Mine||||http://b.tv/l.m3u"])
+        XCTAssertEqual(f("Shopping\nmilk: 2\nPassword: x"), [])
+    }
 }
