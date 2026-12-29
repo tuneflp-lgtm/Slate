@@ -420,16 +420,16 @@ struct CastIcon: View {
     var body: some View {
         Canvas { g, s in
             let w = s.width, h = s.height, l = StrokeStyle(lineWidth: w * 0.1, lineCap: .round, lineJoin: .round)
-            var box = Path()
+            var box = SwiftUI.Path()
             box.move(to: CGPoint(x: w * 0.06, y: h * 0.3)); box.addLine(to: CGPoint(x: w * 0.06, y: h * 0.14)); box.addLine(to: CGPoint(x: w * 0.94, y: h * 0.14))
             box.addLine(to: CGPoint(x: w * 0.94, y: h * 0.86)); box.addLine(to: CGPoint(x: w * 0.62, y: h * 0.86))
             g.stroke(box, with: .foreground, style: l)
             let c = CGPoint(x: w * 0.06, y: h * 0.86)
             for r in [0.2, 0.4] {
-                var p = Path(); p.addArc(center: c, radius: w * r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+                var p = SwiftUI.Path(); p.addArc(center: c, radius: w * r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
                 g.stroke(p, with: .foreground, style: l)
             }
-            if on { g.fill(Path(CGRect(x: w * 0.6, y: h * 0.32, width: w * 0.18, height: h * 0.36)), with: .foreground) }
+            if on { g.fill(SwiftUI.Path(CGRect(x: w * 0.6, y: h * 0.32, width: w * 0.18, height: h * 0.36)), with: .foreground) }
         }
         .frame(width: size, height: size).accessibilityHidden(true)
     }
