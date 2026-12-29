@@ -243,6 +243,9 @@ struct TransferPage: View {
             ImportButton { Text("Choose a file").font(.body(17, .semibold)).foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 52).background(Color.chip, in: Capsule()) }
         }
         .onDisappear { clear() }
+        #if targetEnvironment(simulator)
+        .onAppear { if Demo.wants("Export") { passcode = "demo passcode"; again = passcode; make() } }
+        #endif
     }
 
     private func make() {
@@ -251,7 +254,8 @@ struct TransferPage: View {
         let t = app.export(), p = passcode
         Task {
             let u = await Task.detached(priority: .userInitiated) { () -> URL? in
-                guard let d = Locker.lock(t, p) else { return nil }
+                // Only hand over a file that opens again with the same passcode.
+                guard let d = Locker.lock(t, p), Locker.open(d, p) == t, Locker.open(d, p + "x") == nil else { return nil }
                 let u = FileManager.default.temporaryDirectory.appendingPathComponent("Slate export.slate")
                 return (try? d.write(to: u, options: .atomic)) == nil ? nil : u
             }.value

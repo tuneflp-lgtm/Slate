@@ -152,9 +152,9 @@ private struct GuideRow: View, Equatable {
     var body: some View {
         HStack(spacing: 0) {
             Button { tap(nil) } label: {
-                VStack(spacing: 3) {
-                    Picture(url: row.channel.logo, size: 26) { Image(systemName: "tv").font(.system(size: 14)).foregroundStyle(Color.soft) }
-                    Text(row.channel.name).font(.body(12, .semibold)).foregroundStyle(Color.ink).lineLimit(1).truncationMode(.middle)
+                VStack(spacing: 2) {
+                    if !row.channel.logo.isEmpty { Picture(url: row.channel.logo, size: 24) { Color.clear } }
+                    Text(row.channel.name).font(.body(12, .semibold)).foregroundStyle(Color.ink).lineLimit(row.channel.logo.isEmpty ? 3 : 2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
                 }
                 .padding(.horizontal, 6).frame(width: GuideGrid.side - 4, height: GuideGrid.height).background(Color.chip, in: RoundedRectangle(cornerRadius: 10))
                 .frame(width: GuideGrid.side, alignment: .leading).background(Color.ground)
