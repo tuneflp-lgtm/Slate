@@ -49,6 +49,9 @@ final class AppModel {
     let player = PlayerModel()
 
     init() {
+        #if targetEnvironment(simulator)
+        Demo.prepare()
+        #endif
         let p = Disk.read("prefs.json").flatMap(Prefs.read) ?? Prefs()
         prefs = p
         playlists = Disk.json("playlists.json", [Playlist].self) ?? []
@@ -70,6 +73,10 @@ final class AppModel {
         await readChannels()
         loaded = true
         async let g: Void = refreshGames(force: true)
+        #if targetEnvironment(simulator)
+        await g
+        await Demo.show(self)
+        #endif
         if prefs.refreshOnOpen { await syncIfDue() }
         await g
         Task { await loadAllTables() }
@@ -445,3 +452,27 @@ enum Reminders {
         }
     }
 }
+
+#if targetEnvironment(simulator)
+/// Fills the app with a sample playlist for the screenshots made on GitHub. Not part of the app on a phone.
+enum Demo {
+    private static let env = ProcessInfo.processInfo.environment
+    static func prepare() {
+        guard let file = env["SLATE_DEMO"], let d = FileManager.default.contents(atPath: file) else { return }
+        let r = M3U.parse(d, playlist: "demo")
+        Disk.write("channels-demo.tsv", ChannelFile.encode(r.channels))
+        var p = Playlist(id: "demo", name: "Demo", kind: .m3u)
+        p.count = r.channels.count; p.synced = Date()
+        Disk.save("playlists.json", [p])
+    }
+    @MainActor static func show(_ app: AppModel) async {
+        let what = env["SLATE_SHOW"] ?? ""
+        if let t = Prefs.Tab(rawValue: what) { app.tab = t }
+        if what == "Settings" { app.showSettings = true }
+        try? await Task.sleep(for: .seconds(2))
+        let g = app.games.first { app.hasStream($0) }
+        if what == "Sheet" { app.sheet = g }
+        if what == "Play", let g { watch(g, app) }
+    }
+}
+#endif

@@ -50,6 +50,42 @@ jobs:
           ls -lh Slate.ipa; ls Payload/Slate.app Payload/Slate.app/Frameworks || true
       - uses: actions/upload-artifact@v4
         with: { name: Slate, path: Slate.ipa }
+  look:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: Vendor
+          key: vlc-${{ env.VLC_SHA }}
+      - run: |
+          [ -d Vendor/MobileVLCKit.xcframework ] && exit 0
+          curl -fsSL --retry 3 -o vlc.tar.xz "$VLC_URL"
+          echo "$VLC_SHA  vlc.tar.xz" | shasum -a 256 -c
+          mkdir -p unpacked Vendor && tar -xf vlc.tar.xz -C unpacked
+          mv "$(find unpacked -name MobileVLCKit.xcframework -maxdepth 3 | head -1)" Vendor/
+          rm -rf vlc.tar.xz unpacked
+      - run: brew install xcodegen && xcodegen generate && python3 scripts/demo.py > demo.m3u && head -5 demo.m3u
+      - name: Open the app in a simulator
+        run: |
+          DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[5-7]" | head -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$DEV" &
+          xcodebuild -project Slate.xcodeproj -scheme Slate -configuration Debug -sdk iphonesimulator -destination "id=$DEV" \
+            -derivedDataPath build ARCHS=arm64 build > build.log 2>&1 || { grep error: build.log | sort -u | head -40; exit 1; }
+          wait; xcrun simctl bootstatus "$DEV"
+          xcrun simctl install "$DEV" build/Build/Products/Debug-iphonesimulator/Slate.app
+          mkdir shots
+          xcrun simctl launch "$DEV" app.slate.sports; sleep 8; xcrun simctl io "$DEV" screenshot shots/Setup.png
+          for s in Games Sheet Play Tables Channels Teams Settings; do
+            SIMCTL_CHILD_SLATE_DEMO="$PWD/demo.m3u" SIMCTL_CHILD_SLATE_SHOW=$s xcrun simctl launch --terminate-running-process "$DEV" app.slate.sports
+            sleep 16; xcrun simctl io "$DEV" screenshot shots/$s.png
+            xcrun simctl spawn "$DEV" launchctl list | grep -q app.slate.sports || echo "::error::The app closed on $s"
+          done
+          for f in shots/*.png; do sips -Z 1100 "$f" >/dev/null; done
+          cp ~/Library/Logs/DiagnosticReports/Slate* shots/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
   release:
     needs: [test, app]
     if: github.ref == 'refs/heads/main'
