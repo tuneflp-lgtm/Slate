@@ -5,7 +5,12 @@ import SlateCore
 struct Prefs: Codable, Equatable {
     var sports: [Sport] = [.soccer, .nba, .nhl, .nfl, .mlb]
     var filter = ChannelFilter()
-    var follows: [Team] = []
+    /// Teams, leagues and names, in the order the user wants.
+    var following: [Follow] = []
+    var seeded = false
+    var excludes: [String] = []
+    var hiddenLeagues: Set<String> = []
+    var networks: [String: String] = [:]
     var answers: [String: String] = [:]
     var reminders: Set<String> = []
     var muted: Set<String> = []
@@ -39,16 +44,41 @@ struct Prefs: Codable, Equatable {
         /// Seconds of video held before playing.
         var seconds: Double { self == .short ? 1.5 : self == .normal ? 4 : 12 }
     }
-    enum Tab: String, Codable, CaseIterable { case games = "Games", tables = "Tables", channels = "Channels", teams = "Teams" }
+    enum Tab: String, Codable, CaseIterable {
+        case games = "Games", tables = "Tables", channels = "Channels", teams = "Teams"
+        /// Teams moved into the sports screen. The case stays so older settings still load.
+        static let shown: [Tab] = [.games, .tables, .channels]
+        var title: String { self == .channels ? "Live TV" : self == .tables ? "Tables" : "Sports" }
+        var icon: String { self == .channels ? "tv.fill" : self == .tables ? "list.number" : "sportscourt.fill" }
+    }
+
+    var follows: [Team] { following.compactMap(\.team) }
+    var leagues: [League] { following.compactMap(\.league) }
+    var names: [String] { following.filter { $0.kind == .name }.map(\.id) }
 
     /// Reads saved settings. Options that an older version did not know keep their default.
     static func read(_ data: Data) -> Prefs? {
         guard let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let base = try? JSONEncoder().encode(Prefs()), var all = try? JSONSerialization.jsonObject(with: base) as? [String: Any] else { return nil }
         for (k, v) in saved { all[k] = v }
+        // The first version only knew teams.
+        if saved["following"] == nil, let old = saved["follows"] as? [[String: Any]] {
+            all["following"] = old.map { ["kind": "team", "id": $0["id"] ?? "", "team": $0] as [String: Any] }
+        }
         guard let d = try? JSONSerialization.data(withJSONObject: all) else { return nil }
         return try? JSONDecoder().decode(Prefs.self, from: d)
     }
+}
+
+struct Follow: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable { case team, league, name }
+    var kind: Kind
+    var id: String
+    var team: Team?
+    var league: League?
+    init(_ t: Team) { kind = .team; id = t.id; team = t }
+    init(_ l: League) { kind = .league; id = "league-" + l.id; league = l }
+    init(name: String) { kind = .name; id = name }
 }
 
 struct Playlist: Codable, Identifiable, Equatable {

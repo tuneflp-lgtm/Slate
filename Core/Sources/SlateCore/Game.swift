@@ -31,6 +31,8 @@ public struct Game: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var sport: Sport
     public var league: String
+    /// The feed's number for the league.
+    public var leagueID = ""
     public var start: Date
     public var state: State
     /// "63'", "8:39 - 3rd", "Final".

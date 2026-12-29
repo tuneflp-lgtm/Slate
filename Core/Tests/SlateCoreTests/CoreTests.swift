@@ -212,8 +212,31 @@ final class LookTests: XCTestCase {
         XCTAssertFalse(s("CNN", "US NEWS"))
     }
 
-    func testLeagueOrder() {
-        XCTAssertLessThan(LeagueRank.of("English Premier League"), LeagueRank.of("EFL League One"))
-        XCTAssertEqual(LeagueRank.of("Ugandan Premier League"), LeagueRank.other)
+    func testLeagues() throws {
+        let g = try XCTUnwrap(ESPN.games(fixture("soccer"), sport: .soccer))
+        XCTAssertEqual(g[0].info.name, "Premier League"); XCTAssertEqual(g[0].info.path, "soccer/eng.1")
+        XCTAssertEqual(LeagueRank.of(g[0]), 0)
+        XCTAssertEqual(TableLeague.of(g[0])?.path, "soccer/eng.1")
+        XCTAssertEqual(g[0].kind, .soccer)
+        XCTAssertTrue(g[0].matches(["premier"]))
+        XCTAssertEqual(League.starters([.soccer, .nba]).first?.tag, "EPL")
+        XCTAssertGreaterThan(TableLeague.more.count, 20)
+    }
+
+    func testSchedule() throws {
+        let city = Team(id: "s:600~t:382", name: "Manchester City", short: "Man City")
+        XCTAssertEqual(city.schedules.count, 2)
+        let g = ESPN.schedule(try fixture("city"), of: city)
+        XCTAssertEqual(g.count, 3)
+        XCTAssertTrue(g.allSatisfy { $0.a?.id == city.id || $0.b?.id == city.id })
+        XCTAssertEqual(g[0].info.tag, "EPL"); XCTAssertEqual(g[0].state, .before)
+        XCTAssertEqual(Team(id: "s:40~l:46~t:4", name: "", short: "").path, "basketball/nba")
+    }
+
+    func testNetworks() {
+        func f(_ n: String...) -> [String: [String]] { SportNetwork.find(n.map { Channel(id: $0, playlist: "p", name: $0, group: "") }) }
+        let r = f("US| NFL NETWORK FHD", "US: NFL REDZONE", "CA| NBA TV CANADA", "US| NBA TV", "US| ESPN HD", "US| ESPN 2", "US| ESPN DEPORTES", "FR| BEIN SPORTS 1", "CNN")
+        XCTAssertEqual(r, ["NFL Network": ["US| NFL NETWORK FHD"], "NFL RedZone": ["US: NFL REDZONE"], "NBA TV Canada": ["CA| NBA TV CANADA"], "NBA TV": ["US| NBA TV"],
+                           "ESPN": ["US| ESPN HD"], "ESPN2": ["US| ESPN 2"], "beIN Sports": ["FR| BEIN SPORTS 1"]])
     }
 }

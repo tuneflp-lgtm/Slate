@@ -83,18 +83,16 @@ struct Root: View {
             if app.playlists.isEmpty {
                 SetupView()
             } else {
-                VStack(spacing: 0) {
-                    ZStack {
-                        switch app.tab {
-                        case .games: GamesView()
-                        case .tables: TablesView()
-                        case .channels: ChannelsView()
-                        case .teams: TeamsView()
-                        }
+                Group {
+                    switch app.tab {
+                    case .tables: TablesView()
+                    case .channels: ChannelsView()
+                    default: SportsView()
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    TabStrip()
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .bottom, spacing: 0) { TabStrip() }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             if app.player.open {
                 PlayerView().transition(.move(edge: .bottom)).zIndex(2)
@@ -106,21 +104,30 @@ struct Root: View {
     }
 }
 
+/// The floating bar at the bottom.
 private struct TabStrip: View {
     @Environment(AppModel.self) private var app
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Prefs.Tab.allCases, id: \.self) { t in
+            ForEach(Prefs.Tab.shown, id: \.self) { t in
+                let on = app.tab == t
                 Button { app.tab = t } label: {
-                    Text(t.rawValue).font(.body(15, .semibold)).foregroundStyle(app.tab == t ? Color.accent : Color.soft)
-                        .frame(maxWidth: .infinity).frame(height: 54)
+                    VStack(spacing: 3) {
+                        Image(systemName: t.icon).font(.system(size: 20, weight: .semibold)).frame(height: 24)
+                        Text(t.title).font(.body(12, .semibold))
+                    }
+                    .foregroundStyle(on ? Color.ink : Color(hex: 0xD5D5D8))
+                    .frame(maxWidth: .infinity).frame(height: 54)
+                    .background(on ? Color(hex: 0x38383A) : .clear, in: Capsule())
                 }
                 .buttonStyle(.press)
-                .accessibilityAddTraits(app.tab == t ? .isSelected : [])
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 8)
-        .background(Color.bar.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { Color.rule.frame(height: 1) }
+        .padding(4)
+        .background(Color.bar, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color(hex: 0x333336), lineWidth: 1))
+        .padding(.horizontal, 24).padding(.top, 8)
+        .background(LinearGradient(colors: [.clear, .ground.opacity(0.9), .ground], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
     }
 }

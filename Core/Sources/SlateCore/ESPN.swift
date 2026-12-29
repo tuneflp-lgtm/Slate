@@ -18,6 +18,8 @@ public enum ESPN {
         Feed(sport: .mlb, path: "baseball/mlb", extra: ""),
         Feed(sport: .college, path: "football/college-football", extra: "&groups=80&limit=200"),
         Feed(sport: .college, path: "basketball/mens-college-basketball", extra: "&groups=50&limit=300"),
+        Feed(sport: .college, path: "basketball/womens-college-basketball", extra: "&groups=50&limit=300"),
+        Feed(sport: .nba, path: "basketball/wnba", extra: ""),
         Feed(sport: .ufc, path: "mma/ufc", extra: ""),
         Feed(sport: .f1, path: "racing/f1", extra: ""),
         Feed(sport: .tennis, path: "tennis/atp", extra: ""),
@@ -61,6 +63,9 @@ public enum ESPN {
         guard let start = date(e["date"].string) else { return nil }
         var g = Game(id: e["id"].string, sport: sport, league: leagueName(e, c, sport, league), start: start,
                      state: Game.State(rawValue: status["type"]["state"].string) ?? .before)
+        if let l = e["uid"].string.split(separator: "~").first(where: { $0.hasPrefix("l:") }) { g.leagueID = String(l.dropFirst(2)) }
+        if g.leagueID.isEmpty { g.leagueID = league["id"].string }
+        if let l = League.of(g.leagueID) { g.league = l.name }
         g.clock = clock(status, sport)
         var names: [String] = []
         for b in c["broadcasts"].array { for n in b["names"].array where !names.contains(n.string) { names.append(n.string) } }
@@ -158,7 +163,7 @@ public struct TableLeague: Hashable, Sendable, Identifiable {
     public var id: String { path }
     public static let all: [TableLeague] = [
         .init(name: "Premier League", path: "soccer/eng.1", sport: .soccer),
-        .init(name: "La Liga", path: "soccer/esp.1", sport: .soccer),
+        .init(name: "LaLiga", path: "soccer/esp.1", sport: .soccer),
         .init(name: "Champions League", path: "soccer/uefa.champions", sport: .soccer),
         .init(name: "Serie A", path: "soccer/ita.1", sport: .soccer),
         .init(name: "Bundesliga", path: "soccer/ger.1", sport: .soccer),
@@ -169,16 +174,12 @@ public struct TableLeague: Hashable, Sendable, Identifiable {
         .init(name: "NFL", path: "football/nfl", sport: .nfl),
         .init(name: "MLB", path: "baseball/mlb", sport: .mlb),
     ]
+    /// Leagues with a table that are not on the main list.
+    public static let more: [TableLeague] = ["3914", "3915", "3916", "776", "20296", "725", "715", "735", "3946", "3901", "21231", "760", "630", "745", "3921", "3927", "3931", "3906", "750", "8097", "8301", "59"]
+        .compactMap(League.of).map { TableLeague(name: $0.name, path: $0.path, sport: $0.sport) }
     /// The table a game belongs to.
-    public static func of(_ g: Game) -> TableLeague? {
-        guard g.sport == .soccer else { return all.first { $0.sport == g.sport } }
-        switch g.league {
-        case "English Premier League": return all.first { $0.path == "soccer/eng.1" }
-        case "LALIGA": return all.first { $0.path == "soccer/esp.1" }
-        case "UEFA Champions League": return all.first { $0.path == "soccer/uefa.champions" }
-        default: return all.first { $0.name == g.league }
-        }
-    }
+    public static func of(_ g: Game) -> TableLeague? { of(g.info) }
+    public static func of(_ l: League) -> TableLeague? { all.first { $0.path == l.path } ?? more.first { $0.path == l.path } }
     public var columns: [String] {
         switch sport {
         case .soccer: return ["P", "GD", "Pts"]

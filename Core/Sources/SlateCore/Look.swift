@@ -44,14 +44,5 @@ extension Channel {
 /// Big competitions come first in the list of games.
 public enum LeagueRank {
     public static let other = 99
-    /// As the score feed writes them.
-    static let order = [
-        "fifa world cup", "uefa champions league", "english premier league", "laliga", "serie a", "bundesliga", "ligue 1", "uefa europa league",
-        "uefa european championship", "copa america", "africa cup of nations", "uefa nations league", "mls", "english fa cup", "fa cup", "carabao cup",
-        "copa del rey", "uefa conference league", "conmebol libertadores", "liga mx", "liga portugal", "eredivisie", "saudi pro league",
-        "efl championship", "coppa italia", "german cup", "brazil serie a", "argentine lpf", "turkish super lig", "spfl premiership",
-        "mens international friendly",
-    ]
-    private static let map = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-    public static func of(_ league: String) -> Int { map[Words.words(league).joined(separator: " ")] ?? other }
+    public static func of(_ g: Game) -> Int { League.index[g.leagueID] ?? other }
 }

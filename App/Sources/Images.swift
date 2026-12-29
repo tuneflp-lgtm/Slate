@@ -98,13 +98,25 @@ struct Picture<Empty: View>: View {
     }
 }
 
+/// A team's badge on a light disc, so dark badges stay visible.
 struct TeamLogo: View {
     let team: Team
     let size: CGFloat
     var body: some View {
-        Picture(url: team.logoDark.isEmpty ? team.logo : team.logoDark, size: size) {
-            Circle().fill(Color(rgb: CardColor.pick(team.color, team.alt)))
-                .overlay(Text(team.abbr.prefix(3)).font(.head(size * 0.36, .semibold)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.5).padding(2))
-        }
+        Circle().fill(Color(hex: 0xEDEFF2)).frame(width: size, height: size)
+            .overlay {
+                Picture(url: team.logo.isEmpty ? team.logoDark : team.logo, size: size * 0.74) {
+                    Text((team.abbr.isEmpty ? team.short : team.abbr).prefix(3).uppercased()).font(.head(size * 0.34)).foregroundStyle(Color.onAccent).lineLimit(1).minimumScaleFactor(0.5)
+                }
+            }
+    }
+}
+
+struct LeagueLogo: View {
+    let league: League
+    let size: CGFloat
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.22).fill(Color(hex: 0x303235)).frame(width: size, height: size)
+            .overlay { Picture(url: league.logo, size: size * 0.78) { Text(league.kind.emoji).font(.system(size: size * 0.5)) } }
     }
 }

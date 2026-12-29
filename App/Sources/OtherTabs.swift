@@ -3,22 +3,23 @@ import SlateCore
 
 struct TablesView: View {
     @Environment(AppModel.self) private var app
-    @State private var pick = ""
     @State private var showForm = false
 
     private var leagues: [TableLeague] {
-        let l = TableLeague.all.filter { app.prefs.sports.contains($0.sport) }
+        var l = app.prefs.leagues.compactMap(TableLeague.of)
+        for x in TableLeague.all where app.prefs.sports.contains(x.sport) && !l.contains(x) { l.append(x) }
+        if let p = (TableLeague.all + TableLeague.more).first(where: { $0.path == app.tablePick }), !l.contains(p) { l.insert(p, at: 0) }
         return l.isEmpty ? TableLeague.all : l
     }
 
     var body: some View {
-        let league = leagues.first { $0.path == pick } ?? leagues[0]
+        let league = leagues.first { $0.path == app.tablePick } ?? leagues[0]
         let groups = app.tables[league.path] ?? []
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Header(title: "Tables").padding(.top, 8)
                 Chips(items: leagues.map(\.path), label: { p in leagues.first { $0.path == p }?.name ?? "" },
-                      pick: Binding(get: { league.path }, set: { pick = $0 })).padding(.vertical, 14)
+                      pick: Binding(get: { league.path }, set: { app.tablePick = $0 })).padding(.vertical, 14)
                 Group {
                     Pills(items: ["Table", "Form"], pick: Binding(get: { showForm ? "Form" : "Table" }, set: { showForm = $0 == "Form" })).padding(.bottom, 14)
                     if groups.isEmpty { Note("Loading the table.") }
@@ -146,7 +147,7 @@ struct ChannelsView: View {
     var body: some View {
         let l = list
         VStack(spacing: 14) {
-            Header(title: "Channels").padding(.top, 8)
+            Header(title: "Live TV").padding(.top, 8)
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.soft)
                 TextField("", text: $query, prompt: Text("Search \(app.allowed.count.formatted()) channels").foregroundStyle(Color.soft))
@@ -204,40 +205,3 @@ struct ChannelRow: View {
     }
 }
 
-struct TeamsView: View {
-    @Environment(AppModel.self) private var app
-    @State private var query = ""
-
-    var body: some View {
-        let q = Words.fold(query)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                Header(title: "My teams").padding(.top, 8)
-                Group {
-                    Text("Games with teams you follow go to the top of the list.").font(.body(15)).foregroundStyle(Color.soft).padding(.vertical, 12)
-                    TextField("", text: $query, prompt: Text("Find a team").foregroundStyle(Color.soft))
-                        .font(.body(16, .medium)).foregroundStyle(Color.ink).autocorrectionDisabled()
-                        .padding(.horizontal, 14).frame(height: 48).background(Color.chip, in: RoundedRectangle(cornerRadius: 12)).padding(.bottom, 8)
-                    if q.isEmpty { ForEach(app.prefs.follows) { FollowRow(team: $0) } }
-                    ForEach(TableLeague.all.filter { app.tables[$0.path] != nil && app.prefs.sports.contains($0.sport) }) { l in
-                        let t = teams(l, q)
-                        if !t.isEmpty {
-                            Text(l.name).font(.head(24)).foregroundStyle(Color.ink).padding(.top, 18).padding(.bottom, 4)
-                            ForEach(t) { FollowRow(team: $0) }
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .padding(.bottom, 24)
-        }
-        .scrollDismissesKeyboard(.immediately)
-        .task { await app.loadAllTables() }
-    }
-
-    private func teams(_ l: TableLeague, _ q: String) -> [Team] {
-        (app.tables[l.path] ?? []).flatMap(\.rows).map(\.team)
-            .filter { q.isEmpty ? !app.follows($0) : Words.fold($0.name).contains(q) }
-            .sorted { $0.name < $1.name }
-    }
-}

@@ -28,7 +28,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.slate.sports
-        MARKETING_VERSION: "0.1"
+        MARKETING_VERSION: "0.2"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
@@ -52,7 +52,7 @@ targets:
         UIUserInterfaceStyle: Dark
         UIBackgroundModes: [audio, fetch]
         BGTaskSchedulerPermittedIdentifiers: [slate.refresh]
-        UIAppFonts: [Barlow-Regular.ttf, Barlow-Medium.ttf, Barlow-SemiBold.ttf, BarlowCondensed-SemiBold.ttf, BarlowCondensed-Bold.ttf]
+        UIAppFonts: [InstrumentSans-Medium.ttf, InstrumentSans-SemiBold.ttf, InstrumentSans-Bold.ttf]
         NSFaceIDUsageDescription: Unlocks Slate.
         NSLocalNetworkUsageDescription: Used to play playlists from a server on your own network.
         NSAppTransportSecurity:

@@ -17,5 +17,5 @@ Download `Slate.ipa` from the [latest release](../../releases/latest) and sidelo
 ## Credits
 
 - Video that Apple's player cannot read is played with [VLCKit](https://code.videolan.org/videolan/VLCKit) (LGPL 2.1), unmodified.
-- Fonts: [Barlow](https://github.com/jpt/barlow) (SIL Open Font License).
+- Fonts: [Instrument Sans](https://github.com/Instrument/instrument-sans) (SIL Open Font License).
 - Scores and team logos come from ESPN's public feed, which is unofficial. Team names and logos belong to their owners.

@@ -33,6 +33,19 @@ final class AppModel {
     @ObservationIgnored private var history: [(at: Date, games: [Game])] = []
     @ObservationIgnored private var latest: [Game] = []
 
+    @ObservationIgnored var everything = false
+    private(set) var ahead: [String: [Game]] = [:]
+    private(set) var days: [String: [Game]] = [:]
+    private(set) var schedules: [String: [Game]] = [:]
+    /// The last five results of followed teams, in every competition.
+    private(set) var results: [String: String] = [:]
+    private(set) var colors: [String: [String]] = [:]
+    private(set) var networks: [String: [String]] = [:]
+    @ObservationIgnored private var dayTimes: [String: Date] = [:]
+    @ObservationIgnored private var scheduleTimes: [String: Date] = [:]
+    @ObservationIgnored private var aheadTime = Date.distantPast
+    @ObservationIgnored private var colorsAsked = Set<String>()
+
     // Guide and tables
     @ObservationIgnored private var programmes: [Programme] = []
     private(set) var onAir: [String: String] = [:]
@@ -44,6 +57,8 @@ final class AppModel {
     var tab: Prefs.Tab
     var showSettings = false
     var sheet: Game?
+    var tablePick = ""
+    var section = SportsView.Section.mine
     private(set) var syncing = false
     private(set) var syncStep = ""
     let player = PlayerModel()
@@ -55,9 +70,11 @@ final class AppModel {
         let p = Disk.read("prefs.json").flatMap(Prefs.read) ?? Prefs()
         prefs = p
         playlists = Disk.json("playlists.json", [Playlist].self) ?? []
-        tab = p.firstTab
+        tab = p.firstTab == .teams ? .games : p.firstTab
         starts = Disk.json("starts.json", [String: Start].self) ?? [:]
         hosts = Disk.json("hosts.json", [String: Engine].self) ?? [:]
+        colors = Disk.json("colors.json", [String: [String]].self) ?? [:]
+        if !playlists.isEmpty { seed() }
         player.app = self
         // Yesterday's scores would mislead, so only a recent list is shown.
         if let g = Disk.json("games.json", [Game].self), let m = try? FileManager.default.attributesOfItem(atPath: Disk.folder.appendingPathComponent("games.json").path)[.modificationDate] as? Date,
@@ -79,7 +96,13 @@ final class AppModel {
         #endif
         if prefs.refreshOnOpen { await syncIfDue() }
         await g
-        Task { await loadAllTables() }
+        Task {
+            await loadAllTables()
+            await loadSchedules()
+            await loadAhead()
+            for l in Set(prefs.follows.compactMap(table)) { await loadForm(l) }
+            await loadColors()
+        }
     }
 
     private func readChannels() async {
@@ -101,7 +124,7 @@ final class AppModel {
         filterRun += 1
         let run = filterRun
         let all = channels, f = prefs.filter
-        let r = await Task.detached(priority: .userInitiated) { () -> ([Channel], [Channel], [String: Int], [(String, Int)], [(String, Int)]) in
+        let r = await Task.detached(priority: .userInitiated) { () -> ([Channel], [Channel], [String: Int], [(String, Int)], [(String, Int)], [String: [String]]) in
             let ok = all.filter(f.allows)
             var ix: [String: Int] = [:]
             ix.reserveCapacity(ok.count)
@@ -112,10 +135,10 @@ final class AppModel {
                 if !c.country.isEmpty { n[c.country, default: 0] += 1 }
             }
             func sort(_ d: [String: Int]) -> [(String, Int)] { d.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { ($0.key, $0.value) } }
-            return (ok, ok.filter(\.isSport), ix, sort(l), sort(n))
+            return (ok, ok.filter(\.isSport), ix, sort(l), sort(n), SportNetwork.find(ok))
         }.value
         guard run == filterRun else { return }
-        allowed = r.0; sports = r.1; index = r.2
+        allowed = r.0; sports = r.1; index = r.2; networks = r.5
         languages = r.3.map { (name: $0.0, count: $0.1) }; countries = r.4.map { (name: $0.0, count: $0.1) }
         updateOnAir()
         await relink()
@@ -172,7 +195,7 @@ final class AppModel {
 
     // MARK: Games
 
-    private static let dayFormat: DateFormatter = {
+    nonisolated private static let dayFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "America/New_York"); f.dateFormat = "yyyyMMdd"
         return f
@@ -192,7 +215,9 @@ final class AppModel {
             let s = Self.dayFormat.string(from: d)
             if !days.contains(s) { days.append(s) }
         }
-        let wanted = prefs.sports.isEmpty ? Sport.allCases : prefs.sports
+        // Following a league or team outside the chosen sports still brings in its games.
+        var wanted = Set(prefs.sports).union(prefs.leagues.map(\.sport))
+        if everything || wanted.isEmpty || !prefs.names.isEmpty { wanted = Set(Sport.allCases) }
         var jobs: [(String, ESPN.Feed, URL)] = []
         for f in ESPN.feeds where wanted.contains(f.sport) {
             for d in days {
@@ -225,11 +250,13 @@ final class AppModel {
         let now = Date()
         for g in feeds.sorted(by: { $0.key < $1.key }).flatMap(\.value) where seen.insert(g.id).inserted {
             if g.state == .over && g.start < Calendar.current.startOfDay(for: now) { continue }
+            if g.state == .over && g.a == nil && !Calendar.current.isDateInToday(g.start) { continue }
             if g.a == nil && g.start > now.addingTimeInterval(30 * 86400) { continue }
             out.append(g)
         }
         let before = Set(latest.map(\.id))
         latest = out
+        learn(out.flatMap { [$0.a, $0.b].compactMap { $0 } })
         history.append((now, out))
         history.removeAll { $0.at < now.addingTimeInterval(-180) }
         apply()
@@ -248,13 +275,140 @@ final class AppModel {
         if next != games { games = next }
     }
 
-    func follows(_ g: Game) -> Bool {
-        guard !prefs.follows.isEmpty else { return false }
-        return prefs.follows.contains { $0.id == g.a?.id || $0.id == g.b?.id }
+    func follows(_ g: Game) -> Bool { prefs.following.contains { $0.team != nil && ($0.id == g.a?.id || $0.id == g.b?.id) } }
+    func follows(_ t: Team) -> Bool { prefs.following.contains { $0.id == t.id } }
+    func follows(_ l: League) -> Bool { prefs.following.contains { $0.league?.id == l.id } }
+    func toggle(_ t: Team) { toggle(Follow(t)) }
+    func toggle(_ l: League) { toggle(Follow(l)) }
+    func toggle(_ f: Follow) {
+        if let i = prefs.following.firstIndex(where: { $0.id == f.id }) { prefs.following.remove(at: i); return }
+        // Teams go above leagues.
+        if f.kind == .team { prefs.following.insert(f, at: prefs.following.firstIndex { $0.kind != .team } ?? prefs.following.count) } else { prefs.following.append(f) }
     }
-    func follows(_ t: Team) -> Bool { prefs.follows.contains { $0.id == t.id } }
-    func toggle(_ t: Team) {
-        if let i = prefs.follows.firstIndex(where: { $0.id == t.id }) { prefs.follows.remove(at: i) } else { prefs.follows.append(t) }
+
+    /// Gives a new user the main leagues of their sports, so the first screen is not empty.
+    func seed() {
+        guard !prefs.seeded else { return }
+        prefs.seeded = true
+        if prefs.leagues.isEmpty { prefs.following += League.starters(prefs.sports).map(Follow.init) }
+    }
+
+    // MARK: More games
+
+    /// Everything known, used by the rows of teams and leagues. Fresh scores win over schedules.
+    var pool: [Game] {
+        var seen = Set<String>()
+        return (games + ahead.sorted { $0.key < $1.key }.flatMap(\.value) + schedules.values.flatMap { $0 }).filter { seen.insert($0.id).inserted && !excluded($0) }
+    }
+    func excluded(_ g: Game) -> Bool { prefs.excludes.contains { g.matches(Words.words($0)) } }
+
+    func games(for f: Follow, in pool: [Game]) -> [Game] {
+        let words = f.kind == .name ? Words.words(f.id) : []
+        return pool.filter { g in
+            guard g.state != .over || Calendar.current.isDateInToday(g.start) else { return false }
+            guard g.state != .before || g.start.timeIntervalSinceNow > -4 * 3600 else { return false }
+            switch f.kind {
+            case .team: return g.a?.id == f.id || g.b?.id == f.id
+            case .league: return g.leagueID == f.league?.id
+            case .name: return g.matches(words)
+            }
+        }
+        .sorted { a, b in
+            let x = a.state == .live ? 0 : a.state == .before ? 1 : 2, y = b.state == .live ? 0 : b.state == .before ? 1 : 2
+            return (x, hasStream(a) || a.start.timeIntervalSinceNow > 86400 ? 0 : x == 0 ? 1 : 0, a.start, a.id) < (y, hasStream(b) || b.start.timeIntervalSinceNow > 86400 ? 0 : y == 0 ? 1 : 0, b.start, b.id)
+        }
+    }
+
+    /// Games on a local day. The feed's days follow New York, so a day elsewhere can span two of them.
+    func day(_ d: Date) -> [Game]? {
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return games.filter { cal.isDateInToday($0.start) || $0.state == .live }.filter { !excluded($0) } }
+        return days[Self.dayFormat.string(from: cal.startOfDay(for: d).addingTimeInterval(43200))]?.filter { !excluded($0) }
+    }
+
+    func loadDay(_ d: Date) async {
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { everything = true; await refreshGames(); return }
+        let noon = cal.startOfDay(for: d).addingTimeInterval(43200)
+        let key = Self.dayFormat.string(from: noon)
+        if let t = dayTimes[key], t.timeIntervalSinceNow > -1800 { return }
+        let g = await Self.fetch(ESPN.feeds, [cal.startOfDay(for: d), cal.startOfDay(for: d).addingTimeInterval(86399)])
+        guard !g.isEmpty || days[key] == nil else { return }
+        days[key] = g.filter { cal.isDate($0.start, inSameDayAs: d) }
+        dayTimes[key] = Date()
+    }
+
+    nonisolated private static func fetch(_ feeds: [ESPN.Feed], _ dates: [Date]) async -> [Game] {
+        let names = Set(dates.map { dayFormat.string(from: $0) })
+        return await withTaskGroup(of: [Game].self) { group in
+            for f in feeds { for n in names { group.addTask { (try? await Net.get(ESPN.scoreboard(f, day: n))).flatMap { ESPN.games($0, sport: f.sport) } ?? [] } } }
+            var seen = Set<String>(), out: [Game] = []
+            for await g in group { out += g.filter { seen.insert($0.id).inserted } }
+            return out
+        }
+    }
+
+    /// The next days, for the leagues the user follows.
+    func loadAhead() async {
+        guard aheadTime.timeIntervalSinceNow < -3 * 3600 else { return }
+        aheadTime = Date()
+        let sports = Set(prefs.leagues.map(\.path))
+        let feeds = ESPN.feeds.filter { f in f.sport == .soccer ? sports.contains { $0.hasPrefix("soccer") } : sports.contains(f.path) && f.sport != .college }
+        guard !feeds.isEmpty else { return }
+        for i in 2...6 {
+            let d = Date().addingTimeInterval(TimeInterval(i) * 86400)
+            let g = await Self.fetch(feeds, [d])
+            if !g.isEmpty { ahead[Self.dayFormat.string(from: d)] = g }
+        }
+        ahead = ahead.filter { $0.key >= Self.dayFormat.string(from: Date()) }
+    }
+
+    func loadSchedules() async {
+        for t in prefs.follows where (scheduleTimes[t.id] ?? .distantPast).timeIntervalSinceNow < -3600 {
+            scheduleTimes[t.id] = Date()
+            var all: [Game] = []
+            for u in t.schedules { if let d = try? await Net.get(u) { all += ESPN.schedule(d, of: t) } }
+            if all.isEmpty { scheduleTimes[t.id] = nil; continue }
+            results[t.id] = String(all.filter { $0.state == .over }.sorted { $0.start < $1.start }.suffix(5).compactMap { ESPN.form([$0])[t.id]?.first })
+            schedules[t.id] = Array(all.filter { $0.state != .over && $0.start.timeIntervalSinceNow > -4 * 3600 }.sorted { $0.start < $1.start }.prefix(8))
+        }
+        schedules = schedules.filter { k, _ in prefs.follows.contains { $0.id == k } }
+    }
+
+    /// Schedules and tables come without colors, so they are looked up once per league.
+    func loadColors() async {
+        for l in prefs.leagues.compactMap(TableLeague.of) + prefs.follows.compactMap(table) where !colorsAsked.contains(l.path) {
+            colorsAsked.insert(l.path)
+            if let d = try? await Net.get(ESPN.teams(l)) { learn(ESPN.teams(d)) }
+        }
+    }
+    private func learn(_ t: [Team]) {
+        var c = colors
+        for x in t where !x.color.isEmpty { c[x.id] = [x.color, x.alt] }
+        if c != colors { colors = c; Disk.save("colors.json", c) }
+    }
+    func color(_ t: Team) -> Color {
+        let c = t.color.isEmpty ? colors[t.id] ?? ["", ""] : [t.color, t.alt]
+        return Color(rgb: CardColor.pick(c[0], c.count > 1 ? c[1] : ""))
+    }
+
+    /// The table a team is in.
+    func table(_ t: Team) -> TableLeague? {
+        if !t.path.hasPrefix("soccer") { return League.all.first { $0.path == t.path }.flatMap(TableLeague.of) }
+        return (TableLeague.all + TableLeague.more).filter { $0.path != "soccer/uefa.champions" }.first { l in tables[l.path]?.contains { $0.rows.contains { $0.team.id == t.id } } ?? false }
+    }
+    func place(_ t: Team) -> (TableLeague, Int)? {
+        guard let l = table(t), let r = tables[l.path]?.flatMap(\.rows).first(where: { $0.team.id == t.id }) else { return nil }
+        return (l, r.rank)
+    }
+
+    // MARK: Networks
+
+    func channels(_ n: SportNetwork) -> [Channel] {
+        let picked = prefs.networks[n.id].flatMap(channel)
+        let rest = (networks[n.id] ?? []).compactMap(channel).filter { $0.id != picked?.id }
+        func rank(_ c: Channel) -> [Int] { [c.language == prefs.commentary ? 0 : c.language.isEmpty ? 1 : 2, prefs.fastest ? (starts[c.id]?.ms ?? 3500) / 500 : 0, -c.quality.rawValue] }
+        return [picked].compactMap { $0 } + rest.map { (rank($0), $0) }.sorted { $0.0.lexicographicallyPrecedes($1.0) }.map(\.1)
     }
 
     func score(_ s: String) -> String { prefs.hideScores ? "–" : s }
@@ -363,6 +517,7 @@ final class AppModel {
             return Net.plain(error)
         }
         if let i = playlists.firstIndex(where: { $0.id == p.id }) { playlists[i] = p } else { playlists.append(p) }
+        seed()
         await readChannels()
         if prefs.useGuide { Task { await syncGuide() } }
         return nil
@@ -410,7 +565,9 @@ final class AppModel {
     }
 
     func loadAllTables() async {
-        for l in TableLeague.all where prefs.sports.contains(l.sport) { await loadTable(l) }
+        let mine = prefs.leagues.compactMap(TableLeague.of)
+        for l in TableLeague.all where prefs.sports.contains(l.sport) || mine.contains(l) { await loadTable(l) }
+        for l in mine where !TableLeague.all.contains(l) { await loadTable(l) }
     }
 
     // MARK: Settings
@@ -421,6 +578,7 @@ final class AppModel {
         else if prefs.answers != old.answers || prefs.useGuide != old.useGuide { Task { await relink() } }
         if prefs.sports != old.sports { Task { await refreshGames(force: true); await loadAllTables() } }
         if prefs.delay != old.delay { apply() }
+        if prefs.following != old.following { Task { aheadTime = .distantPast; await loadSchedules(); await loadAllTables(); await loadAhead(); await loadColors() } }
         if prefs.follows != old.follows || prefs.reminders != old.reminders || prefs.muted != old.muted
             || prefs.remindMine != old.remindMine || prefs.remindBefore != old.remindBefore { Reminders.plan(latest, prefs) }
     }
@@ -467,6 +625,8 @@ enum Demo {
     }
     @MainActor static func show(_ app: AppModel) async {
         let what = env["SLATE_SHOW"] ?? ""
+        if app.prefs.follows.isEmpty, let t = app.games.first(where: { $0.sport == .soccer && $0.b != nil })?.b { app.toggle(t) }
+        if let s = SportsView.Section(rawValue: what) { app.section = s }
         if let t = Prefs.Tab(rawValue: what) { app.tab = t }
         if what == "Settings" { app.showSettings = true }
         try? await Task.sleep(for: .seconds(2))

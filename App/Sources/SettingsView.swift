@@ -336,7 +336,7 @@ private struct SimplePage: View {
                 SportPicker(picked: $app.prefs.sports)
             }
             Block {
-                Pick("Open the app on", "", Prefs.Tab.allCases.map { ($0.rawValue, $0) }, $app.prefs.firstTab)
+                Pick("Open the app on", "", Prefs.Tab.shown.map { ($0.title, $0) }, $app.prefs.firstTab)
                 Switch("Team colors on cards", "Turn off for plain cards", $app.prefs.teamColors)
             }
         default:
