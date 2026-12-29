@@ -3,7 +3,8 @@ import SlateCore
 
 struct TablesView: View {
     @Environment(AppModel.self) private var app
-    @State private var showForm = false
+    @State private var side = TableSide.all
+    @State private var grouping = TableGrouping.conference
 
     private var leagues: [TableLeague] {
         var l = app.prefs.leagues.compactMap(TableLeague.of)
@@ -14,42 +15,73 @@ struct TablesView: View {
 
     var body: some View {
         let league = leagues.first { $0.path == app.tablePick } ?? leagues[0]
-        let groups = app.tables[league.path] ?? []
+        let by = league.groupings.contains(grouping) ? grouping : .conference
+        let whole = ESPN.group(app.tables[league.path] ?? [], by: by, league: league)
+        let half = side == .home || side == .away
+        let groups = half ? ESPN.side(whole, home: side == .home, league: league, season: app.seasons[league.path] ?? []) ?? [] : whole
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Header(title: "Tables").padding(.top, 8)
                 Chips(items: leagues.map(\.path), label: { p in leagues.first { $0.path == p }?.name ?? "" },
                       pick: Binding(get: { league.path }, set: { app.tablePick = $0 })).padding(.vertical, 14)
-                Group {
-                    Pills(items: ["Table", "Form"], pick: Binding(get: { showForm ? "Form" : "Table" }, set: { showForm = $0 == "Form" })).padding(.bottom, 14)
-                    if groups.isEmpty { Note("Loading the table.") }
-                    ForEach(groups) { g in
-                        if groups.count > 1 { Text(g.name).font(.head(24)).foregroundStyle(Color.ink).padding(.top, 10).padding(.bottom, 6) }
-                        TableHead(league: league, form: showForm)
-                        ForEach(g.rows) { TableRow(row: $0, league: league, form: showForm) }
-                        Zones(rows: g.rows).padding(.vertical, 12)
+                VStack(spacing: 10) {
+                    Pills(items: TableSide.allCases.map(\.rawValue), pick: Binding(get: { side.rawValue }, set: { side = TableSide(rawValue: $0) ?? .all }))
+                    if !league.groupings.isEmpty {
+                        Pills(items: league.groupings.map(\.rawValue), pick: Binding(get: { by.rawValue }, set: { grouping = TableGrouping(rawValue: $0) ?? .conference }))
                     }
-                    if showForm { Text("Last five results, newest on the right.").font(.body(14)).foregroundStyle(Color.soft) }
-                    else { Text("Yellow scores are games on now. Tap one to watch.").font(.body(14)).foregroundStyle(Color.soft) }
+                }.padding(.horizontal, 16).padding(.bottom, 14)
+                if groups.isEmpty {
+                    Note(half && !whole.isEmpty && (!league.isSoccer || app.seasonLoaded(league)) ? "The scores feed has no home and away numbers for this league." : "Loading the table.").padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
+                ForEach(groups) { g in
+                    TableCard(group: g, league: league, side: side, titled: groups.count > 1).padding(.horizontal, 10).padding(.bottom, 14)
+                }
+                Text(side == .form ? (league.isSoccer ? "Last five league games, newest on the right, and the next opponent." : "Last five games, newest on the right, then the record of the last ten and the streak.") : "Yellow scores are games on now. Tap one to watch.")
+                    .font(.body(14)).foregroundStyle(Color.soft).padding(.horizontal, 16)
             }
             .padding(.bottom, 24)
         }
         .task(id: league.path) { await app.loadTable(league) }
-        .task(id: league.path + "\(showForm)") { if showForm { await app.loadForm(league) } }
+        .task(id: league.path + side.rawValue) {
+            if side == .all { return }
+            if league.isSoccer { await app.loadSeason(league) } else if side == .form { await app.loadForm(league) }
+        }
+        #if targetEnvironment(simulator)
+        .onAppear { if Demo.wants("Tables form") { side = .form } }
+        #endif
+    }
+}
+
+/// One table on a card, with what the colors mean below it.
+struct TableCard: View {
+    let group: TableGroup
+    let league: TableLeague
+    var side = TableSide.all
+    var titled = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if titled { Text(group.name).font(.head(18)).foregroundStyle(Color.ink).padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 4) }
+            TableHead(league: league, side: side)
+            ForEach(group.rows) { TableRow(row: $0, league: league, side: side) }
+            if side == .all { Zones(rows: group.rows, dots: !league.isSoccer).padding(12) } else { Color.clear.frame(height: 8) }
+        }
+        .background(Color.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
 
 struct TableHead: View {
     let league: TableLeague
-    let form: Bool
+    var side = TableSide.all
     var body: some View {
-        HStack(spacing: 6) {
-            Text("Team").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 70)
-            if !form { ForEach(league.columns, id: \.self) { Text($0).frame(width: 42) } }
+        HStack(spacing: 0) {
+            Text("#").frame(width: 34)
+            Text("Team").frame(maxWidth: .infinity, alignment: .leading)
+            if side == .form { Text(league.isSoccer ? "Form" : "Last 5").frame(width: 128) }
+            ForEach(league.columns(side), id: \.key) { c in Text(c.title == "GOALS" ? "GF-GA" : c.title).frame(width: c.width) }
+            if side == .form && league.isSoccer { Text("Next").frame(width: 44) }
         }
-        .font(.body(13)).foregroundStyle(Color.soft).padding(.bottom, 8)
+        .font(.body(12)).foregroundStyle(Color.soft).lineLimit(1).padding(.trailing, 8).frame(height: 36)
     }
 }
 
@@ -57,51 +89,72 @@ struct TableRow: View {
     @Environment(AppModel.self) private var app
     let row: TableGroup.Row
     let league: TableLeague
-    var form = false
+    var side = TableSide.all
 
     var body: some View {
         let g = app.games.first { $0.state == .live && ($0.a?.id == row.team.id || $0.b?.id == row.team.id) }
         Button { if let g { watch(g, app) } } label: {
-            HStack(spacing: 6) {
-                Capsule().fill(row.note.isEmpty ? Color.clear : Zones.color(row)).frame(width: 4, height: 24)
-                Text("\(row.rank)").font(.body(15)).foregroundStyle(Color.soft).frame(width: 26)
-                TeamLogo(team: row.team, size: 26)
-                Text(row.team.short).font(.body(15, .semibold)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.8)
-                if let g {
-                    Text(app.prefs.hideScores ? "Live" : g.a?.id == row.team.id ? "\(g.scoreA)–\(g.scoreB)" : "\(g.scoreB)–\(g.scoreA)")
-                        .font(.head(17)).foregroundStyle(Color.accent)
+            HStack(spacing: 0) {
+                place
+                TeamLogo(team: row.team, size: 24).padding(.trailing, 8)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(row.team.short).font(.body(14, .semibold)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.75)
+                    if let g {
+                        Text(app.prefs.hideScores ? "Live" : g.a?.id == row.team.id ? "\(g.scoreA)–\(g.scoreB)" : "\(g.scoreB)–\(g.scoreA)")
+                            .font(.body(12, .semibold)).foregroundStyle(Color.accent)
+                    }
                 }
-                Spacer(minLength: 0)
-                if form {
-                    let f = app.form[league.path]?[row.team.id] ?? []
-                    ForEach(Array(f.enumerated()), id: \.offset) { _, r in
-                        Text(String(r)).font(.body(15, .semibold)).foregroundStyle(r == "W" ? Color(hex: 0x6FB1FF) : r == "L" ? Color(hex: 0xFF9A5C) : Color(hex: 0xC6CDD1)).frame(width: 22)
-                    }
-                } else {
-                    ForEach(Array(row.cells.enumerated()), id: \.offset) { i, c in
-                        Text(c).font(.body(15, i == row.cells.count - 1 ? .semibold : .regular)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.8).frame(width: 42)
-                    }
+                Spacer(minLength: 4)
+                if side == .form { form }
+                ForEach(league.columns(side), id: \.key) { c in
+                    Text(row[c.key]).font(.body(13, c.strong ? .semibold : .regular)).monospacedDigit().foregroundStyle(c.strong ? Color.ink : Color(hex: 0xC6CDD1))
+                        .lineLimit(1).minimumScaleFactor(0.7).frame(width: c.width)
+                }
+                if side == .form && league.isSoccer {
+                    Group { if let t = app.upNext[league.path]?[row.team.id] { TeamLogo(team: t, size: 24).accessibilityLabel("Next: \(t.name)") } else { Text("–").foregroundStyle(Color.soft) } }.frame(width: 44)
                 }
             }
-            .frame(height: 50)
-            .background(app.follows(row.team) ? Color(hex: 0x1D242A) : .clear)
-            .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
+            .padding(.trailing, 8)
+            .frame(height: 46)
+            .background(app.follows(row.team) ? Color.white.opacity(0.07) : .clear)
         }
         .buttonStyle(.press)
         .contextMenu { Button { app.toggle(row.team) } label: { Label(app.follows(row.team) ? "Stop following" : "Follow", systemImage: "star") } }
+    }
+
+    /// FotMob marks a place with a bar at the edge, Sofascore with a colored disc.
+    @ViewBuilder private var place: some View {
+        let zone = side == .all && !row.note.isEmpty
+        if league.isSoccer {
+            Text("\(row.rank)").font(.body(13)).monospacedDigit().foregroundStyle(Color(hex: 0xC6CDD1)).frame(width: 34)
+                .overlay(alignment: .leading) { if zone { Zones.color(row).frame(width: 3, height: 32) } }
+        } else {
+            Text("\(row.rank)").font(.body(12, .semibold)).monospacedDigit().foregroundStyle(zone ? Color.black : Color(hex: 0xC6CDD1))
+                .frame(width: 22, height: 22).background(zone ? Zones.color(row) : .clear, in: Circle()).frame(width: 34)
+        }
+    }
+
+    private var form: some View {
+        HStack(spacing: 3) {
+            ForEach(Array((app.form[league.path]?[row.team.id] ?? []).enumerated()), id: \.offset) { _, r in
+                Text(String(r)).font(.body(12, .semibold)).foregroundStyle(.white).frame(width: 22, height: 22)
+                    .background(r == "W" ? Color(hex: 0x1E8E5A) : r == "L" ? Color(hex: 0xC93B45) : Color(hex: 0x6B747A), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }.frame(width: 128, alignment: .trailing)
     }
 }
 
 struct Zones: View {
     let rows: [TableGroup.Row]
+    var dots = false
     static func color(_ r: TableGroup.Row) -> Color { CardColor.rgb(r.noteColor).map { Color(rgb: $0) } ?? .zone }
     var body: some View {
         let unique = rows.reduce(into: [TableGroup.Row]()) { l, r in if !r.note.isEmpty && !l.contains(where: { $0.note == r.note }) { l.append(r) } }
         VStack(alignment: .leading, spacing: 6) {
             ForEach(unique) { r in
                 HStack(spacing: 8) {
-                    Capsule().fill(Self.color(r)).frame(width: 4, height: 18)
-                    Text(r.note).font(.body(14)).foregroundStyle(Color.soft)
+                    Capsule().fill(Self.color(r)).frame(width: dots ? 10 : 3, height: dots ? 10 : 16)
+                    Text(r.note).font(.body(13)).foregroundStyle(Color.soft)
                 }
             }
         }

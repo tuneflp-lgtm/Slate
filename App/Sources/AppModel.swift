@@ -51,6 +51,11 @@ final class AppModel {
     private(set) var onAir: [String: String] = [:]
     private(set) var tables: [String: [TableGroup]] = [:]
     private(set) var form: [String: [String: [Character]]] = [:]
+    /// The finished games behind a soccer table, for home, away and form.
+    private(set) var seasons: [String: [SeasonGame]] = [:]
+    /// The next opponent by team.
+    private(set) var upNext: [String: [String: Team]] = [:]
+    @ObservationIgnored private var seasonTimes: [String: Date] = [:]
     @ObservationIgnored private var tableTimes: [String: Date] = [:]
 
     // Screen
@@ -106,7 +111,6 @@ final class AppModel {
             await loadAllTables()
             await loadSchedules()
             await loadAhead()
-            for l in Set(prefs.follows.compactMap(table)) { await loadForm(l) }
             await loadColors()
         }
     }
@@ -571,6 +575,30 @@ final class AppModel {
         form[l.path] = await Task.detached { ESPN.form(data.flatMap { ESPN.games($0, sport: l.sport) ?? [] }) }.value
     }
 
+    /// Every game of the season, for the home, away and form tables of soccer.
+    func loadSeason(_ l: TableLeague) async {
+        await loadTable(l)
+        guard l.isSoccer, let table = tables[l.path], (seasonTimes[l.path] ?? .distantPast).timeIntervalSinceNow < -900 else { return }
+        seasonTimes[l.path] = Date()
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: Date())
+        guard let y = c.year, let m = c.month else { return }
+        // Most seasons start in summer. From November the next games reach into the new year.
+        var years = [y]
+        if m < 8 { years.append(y - 1) }
+        if m > 10 { years.append(y + 1) }
+        let games = await withTaskGroup(of: [SeasonGame].self) { g in
+            for y in years { g.addTask { (try? await Net.get(l.year(y))).map(ESPN.season) ?? [] } }
+            return await g.reduce(into: []) { $0 += $1 }
+        }
+        guard !games.isEmpty else { seasonTimes[l.path] = nil; return }
+        let r = await Task.detached { () -> ([SeasonGame], [String: Team], [String: [Character]]) in
+            let s = ESPN.counted(games, in: table)
+            return (s, ESPN.next(games, after: Date()), ESPN.form(season: s))
+        }.value
+        seasons[l.path] = r.0; upNext[l.path] = r.1; form[l.path] = r.2
+    }
+    func seasonLoaded(_ l: TableLeague) -> Bool { seasons[l.path] != nil }
+
     func loadAllTables() async {
         let mine = prefs.leagues.compactMap(TableLeague.of)
         for l in TableLeague.all where prefs.sports.contains(l.sport) || mine.contains(l) { await loadTable(l) }
@@ -639,6 +667,7 @@ enum Demo {
         if app.prefs.follows.isEmpty, let t = app.games.first(where: { $0.sport == .soccer && $0.b != nil })?.b { app.toggle(t) }
         if let s = SportsView.Section(rawValue: what) { app.section = s }
         if what == "Edit list" { app.section = .all }
+        if ["Tables form", "Tables NBA"].contains(what) { app.tab = .tables; if what == "Tables NBA" { app.tablePick = "basketball/nba" } }
         if what == "Pick teams" { app.section = .following }
         if let t = Prefs.Tab(rawValue: what) { app.tab = t }
         if what == "Settings" { app.showSettings = true }

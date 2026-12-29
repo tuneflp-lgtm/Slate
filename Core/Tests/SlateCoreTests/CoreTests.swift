@@ -93,16 +93,68 @@ final class FeedTests: XCTestCase {
     func testTables() throws {
         let l = TableLeague.all
         let e = try XCTUnwrap(ESPN.table(fixture("eplt"), league: l[0]))
-        XCTAssertEqual(e.count, 1); XCTAssertEqual(e[0].rows.count, 20); XCTAssertEqual(e[0].rows[0].cells.count, 3)
-        let pts = e[0].rows.map { Int($0.cells[2]) ?? -1 }
+        XCTAssertEqual(e.count, 1); XCTAssertEqual(e[0].rows.count, 20); XCTAssertEqual(Set(l[0].columns(.all).map { e[0].rows[0][$0.key] }).contains("–"), false)
+        let pts = e[0].rows.map { Int($0["PTS"]) ?? -1 }
         XCTAssertEqual(pts, pts.sorted(by: >))
         let n = try XCTUnwrap(ESPN.table(fixture("nbat"), league: l.first { $0.name == "NBA" }!))
         XCTAssertEqual(n.map(\.rows.count), [15, 15])
         let h = try XCTUnwrap(ESPN.table(fixture("nhlt"), league: l.first { $0.name == "NHL" }!))
         XCTAssertEqual(h.map(\.rows.count), [16, 16])
-        for g in e + n + h { XCTAssertFalse(g.rows.contains { $0.cells.contains("–") }, g.name) }
+        for (t, g) in [(l[0], e), (l.first { $0.name == "NBA" }!, n), (l.first { $0.name == "NHL" }!, h)] {
+            for r in g.flatMap(\.rows) { for c in t.columns(.all) { XCTAssertNotEqual(r[c.key], "–", "\(r.team.name) \(c.title)") } }
+        }
         let form = ESPN.form(try XCTUnwrap(ESPN.games(fixture("eplmonth"), sport: .soccer)))
         XCTAssertGreaterThan(e[0].rows.filter { form[$0.id] != nil }.count, 15)
+    }
+
+    /// Runs on saved feeds when SLATE_FEEDS names a folder.
+    func testSavedFeeds() throws {
+        guard let f = ProcessInfo.processInfo.environment["SLATE_FEEDS"] else { return }
+        for l in TableLeague.all {
+            let n = l.path.replacingOccurrences(of: "/", with: "_")
+            guard let d = try? Data(contentsOf: URL(fileURLWithPath: "\(f)/\(l.isSoccer ? "" : "d_")\(n).json")) else { continue }
+            let t = try XCTUnwrap(ESPN.table(d, league: l))
+            var games: [SeasonGame] = []
+            if l.isSoccer, let y = try? Data(contentsOf: URL(fileURLWithPath: "\(f)/y_\(n).json")) { games = ESPN.counted(ESPN.season(y), in: t) }
+            for (s, x) in [(TableSide.all, t), (.home, ESPN.side(t, home: true, league: l, season: games) ?? []), (.form, t)] {
+                print("==", l.name, s.rawValue, l.columns(s).map(\.title), games.count)
+                for g in x { for r in g.rows.prefix(s == .all ? 9 : 3) { print(g.name.prefix(8), r.rank, r.team.short, l.columns(s).map { r[$0.key] }, r.note, r.division) } }
+            }
+        }
+    }
+
+    func testTableSides() throws {
+        let nba = TableLeague.all.first { $0.name == "NBA" }!, epl = TableLeague.all[0]
+        // Divisions inside conferences, as the feed sends them with level=3.
+        func e(_ n: String, _ w: Int, _ l: Int, _ seed: Int, _ home: String) -> String {
+            #"{"team":{"id":"\#(n)","displayName":"\#(n)"},"stats":[{"name":"wins","displayValue":"\#(w)"},{"name":"losses","displayValue":"\#(l)"},{"name":"winPercent","displayValue":"\#(Double(w) / Double(w + l))"},{"name":"playoffSeed","displayValue":"\#(seed)"},{"name":"Home","displayValue":"\#(home)"}]}"#
+        }
+        func d(_ n: String, _ x: [String]) -> String { #"{"name":"\#(n)","standings":{"entries":[\#(x.joined(separator: ","))]}}"# }
+        let j = #"{"name":"NBA","children":[{"name":"East","children":["# + d("Atlantic", [e("a", 10, 10, 7, "9-1"), e("b", 15, 5, 1, "5-5")]) + "," + d("Central", [e("c", 13, 8, 2, "0-0")]) + #"]},{"name":"West","children":["# + d("Pacific", [e("x", 16, 4, 1, "8-2")]) + "]}]}"
+        let t = try XCTUnwrap(ESPN.table(Data(j.utf8), league: nba))
+        XCTAssertEqual(t.map(\.name), ["East", "West"])
+        XCTAssertEqual(t[0].rows.map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(t[0].rows.map { $0["GB"] }, ["-", "2.5", "5"])
+        XCTAssertEqual(t[0].rows.map(\.note), ["Playoffs", "Playoffs", "Play-in"])
+        XCTAssertEqual(ESPN.group(t, by: .division, league: nba).map(\.name), ["Atlantic", "Central", "Pacific"])
+        XCTAssertEqual(ESPN.group(t, by: .league, league: nba)[0].rows.map(\.id), ["x", "b", "c", "a"])
+        let h = try XCTUnwrap(ESPN.side(t, home: true, league: nba, season: []))
+        XCTAssertEqual(h[0].rows.map { "\($0.id) \($0["P"]) \($0["PCT"])" }, ["a 10 .900", "b 10 .500", "c 0 .000"])
+
+        // Soccer: the end of last season and a cup stage stay out.
+        func g(_ s: String, _ day: Double, _ a: String, _ b: String, _ x: Int, _ y: Int, _ over: Bool = true) -> SeasonGame {
+            SeasonGame(stage: s, start: Date(timeIntervalSince1970: day * 86400), home: Team(id: a, name: a, short: a), away: Team(id: b, name: b, short: b), homeGoals: x, awayGoals: y, over: over)
+        }
+        let games = [g("league", 10, "a", "b", 5, 0), g("league", 200, "a", "b", 2, 1), g("league", 207, "b", "a", 0, 0), g("final", 210, "a", "b", 9, 0), g("league", 220, "b", "a", 0, 0, false)]
+        func r(_ n: String) -> TableGroup.Row { .init(team: Team(id: n, name: n, short: n), rank: 1, stats: ["P": "2"], note: "", noteColor: "") }
+        let table = [TableGroup(name: "T", rows: [r("b"), r("a")])]
+        let s = ESPN.counted(games, in: table)
+        XCTAssertEqual(s.count, 2)
+        let away = try XCTUnwrap(ESPN.side(table, home: false, league: epl, season: s))
+        XCTAssertEqual(away[0].rows.map { "\($0.id) \($0["GOALS"]) \($0["PTS"])" }, ["a 0-0 1", "b 1-2 0"])
+        XCTAssertEqual(ESPN.form(season: s)["a"], ["W", "D"])
+        XCTAssertEqual(ESPN.next(games, after: Date(timeIntervalSince1970: 211 * 86400))["a"]?.id, "b")
+        XCTAssertTrue(ESPN.counted(games, in: [TableGroup(name: "T", rows: [r("z")])]).isEmpty)
     }
 
     func testGuide() {

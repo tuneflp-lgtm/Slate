@@ -222,6 +222,7 @@ struct PlayerView: View {
                         let rows = t.flatMap(\.rows).filter { $0.team.id == g.a?.id || $0.team.id == g.b?.id }
                         if !rows.isEmpty {
                             title("In the table")
+                            TableHead(league: l)
                             ForEach(rows) { TableRow(row: $0, league: l).allowsHitTesting(false) }
                         }
                     }

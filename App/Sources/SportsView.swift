@@ -511,8 +511,7 @@ private struct LeaguePage: View {
                 ForEach(games) { g in GameLine(game: g) { dismiss(); Task { try? await Task.sleep(for: .milliseconds(450)); app.sheet = g } } }
                 if let table {
                     ForEach(app.tables[table.path] ?? []) { g in
-                        Text(g.name.isEmpty ? "Table" : g.name).font(.head(21)).foregroundStyle(Color.ink).padding(.top, 12)
-                        VStack(spacing: 0) { TableHead(league: table, form: false); ForEach(g.rows) { TableRow(row: $0, league: table).allowsHitTesting(false) } }
+                        TableCard(group: g, league: table, titled: true).allowsHitTesting(false).padding(.horizontal, -8)
                     }
                 }
             }
