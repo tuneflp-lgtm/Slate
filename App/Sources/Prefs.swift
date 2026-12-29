@@ -3,11 +3,13 @@ import Security
 import SlateCore
 
 struct Prefs: Codable, Equatable {
-    var sports: [Sport] = [.soccer, .nba, .nhl, .nfl, .mlb]
+    var sports: [Sport] = [.soccer, .nba, .wnba, .nwsl, .nhl, .nfl, .mlb]
     var filter = ChannelFilter()
     /// Teams, leagues and names, in the order the user wants.
     var following: [Follow] = []
     var seeded = false
+    /// WNBA and NWSL were added in 0.3.
+    var women = false
     var excludes: [String] = []
     var hiddenLeagues: Set<String> = []
     var otherLeagues = false

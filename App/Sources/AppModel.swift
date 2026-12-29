@@ -67,7 +67,13 @@ final class AppModel {
         #if targetEnvironment(simulator)
         Demo.prepare()
         #endif
-        let p = Disk.read("prefs.json").flatMap(Prefs.read) ?? Prefs()
+        var p = Disk.read("prefs.json").flatMap(Prefs.read) ?? Prefs()
+        if !p.women {
+            // Phones that had an earlier version get the two new sports once.
+            p.women = true
+            p.sports += [.wnba, .nwsl].filter { !p.sports.contains($0) }
+            if p.seeded { p.following += League.starters([.wnba, .nwsl]).filter { l in !p.leagues.contains { $0.id == l.id } }.map(Follow.init) }
+        }
         prefs = p
         playlists = Disk.json("playlists.json", [Playlist].self) ?? []
         tab = p.firstTab == .teams ? .games : p.firstTab
