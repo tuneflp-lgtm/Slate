@@ -27,7 +27,9 @@ final class Caster {
     @ObservationIgnored private var limit: Task<Void, Never>?
     @ObservationIgnored private var request = 0
     @ObservationIgnored private var loadID = 0
-    @ObservationIgnored private var session = "", transport = "", item = 0
+    @ObservationIgnored private var session = ""
+    @ObservationIgnored private var transport = ""
+    @ObservationIgnored private var item = 0
     @ObservationIgnored private var want: (url: URL, title: String, detail: String)?
     @ObservationIgnored private var relayed = false
     @ObservationIgnored private var turn = 0
