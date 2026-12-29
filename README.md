@@ -6,7 +6,7 @@ Slate comes with no channels. You bring your own playlist, and your login stays 
 
 ## Moving your playlists
 
-Settings, Export and import makes one file with your playlists, logins and settings. It is locked with a passcode you choose (AES-GCM, with a key from PBKDF2). Slate also imports M3U files, and text files with one playlist link per line.
+Settings, Export and import makes one file with your playlists, logins and settings. It is locked with a passcode you choose (AES-GCM, with a key from PBKDF2). Slate also imports M3U files, text and Word files with one playlist link per line, and pasted links.
 
 ## Install
 

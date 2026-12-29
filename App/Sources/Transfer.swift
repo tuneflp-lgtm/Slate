@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 import CryptoKit
 import CommonCrypto
 import SlateCore
@@ -44,7 +45,24 @@ struct Incoming: Identifiable {
         let ok = u.startAccessingSecurityScopedResource()
         defer { if ok { u.stopAccessingSecurityScopedResource() } }
         guard let d = try? Data(contentsOf: u) else { return nil }
-        self.init(name: u.lastPathComponent, kind: ImportFile.read(d, name: u.lastPathComponent), data: d)
+        let name = u.lastPathComponent
+        var kind = ImportFile.read(d, name: name)
+        // Rich text keeps its links between formatting codes.
+        if d.starts(with: Data("{\\rtf".utf8)), let t = try? NSAttributedString(data: d, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+            let l = ImportFile.links(t.string)
+            kind = l.playlists.isEmpty ? .nothing : .found(l)
+        } else if let t = Self.word(d) {
+            let l = ImportFile.links(t)
+            kind = l.playlists.isEmpty ? .nothing : .found(l)
+        }
+        self.init(name: name, kind: kind, data: d)
+    }
+
+    /// The text of a Word document.
+    private static func word(_ d: Data) -> String? {
+        guard let part = ZipPart.find("word/document.xml", in: d) else { return nil }
+        let xml = part.deflated ? (try? (part.data as NSData).decompressed(using: .zlib)) as Data? : part.data
+        return xml.map(ImportFile.wordText)
     }
 }
 
@@ -111,17 +129,52 @@ extension AppModel {
     }
 }
 
-/// Opens the Files picker, then the import page.
+/// The Files picker. It hands over a copy, which also works for sideloaded apps:
+/// opening a file in place asks for rights that some ways of signing leave out.
+@MainActor final class FilePicker: NSObject, UIDocumentPickerDelegate {
+    static let shared = FilePicker()
+    private var done: ((URL) -> Void)?
+
+    static var top: UIViewController? {
+        let w = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow }
+        var c = w?.rootViewController
+        while let n = c?.presentedViewController, !n.isBeingDismissed { c = n }
+        return c
+    }
+
+    func pick(_ done: @escaping (URL) -> Void) {
+        self.done = done
+        let p = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data, .content], asCopy: true)
+        p.delegate = self
+        p.allowsMultipleSelection = false
+        Self.top?.present(p, animated: true)
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let go = done
+        done = nil
+        guard let u = urls.first else { return }
+        // The next page can only open once the picker has closed.
+        Task { try? await Task.sleep(for: .milliseconds(600)); go?(u) }
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done = nil }
+}
+
+/// Opens the import page, from a file or from pasted links.
 struct ImportButton<Label: View>: View {
     @ViewBuilder let label: () -> Label
-    @State private var picking = false
+    @State private var ask = false
     @State private var file: Incoming?
     @State private var bad = false
     var body: some View {
-        Button { picking = true } label: { label() }.buttonStyle(.press)
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { r in
-                guard case .success(let u) = r else { return }
-                if let f = Incoming(u) { file = f } else { bad = true }
+        Button { ask = true } label: { label() }.buttonStyle(.press)
+            .confirmationDialog("Import playlists", isPresented: $ask, titleVisibility: .visible) {
+                Button("Choose a file") {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        FilePicker.shared.pick { u in if let f = Incoming(u) { file = f } else { bad = true } }
+                    }
+                }
+                Button("Paste links") { file = Incoming(name: "Pasted links", kind: .nothing, data: Data()) }
             }
             .sheet(item: $file) { ImportSheet(file: $0) }
             .alert("That file could not be opened.", isPresented: $bad) {}
@@ -137,6 +190,7 @@ struct ImportSheet: View {
     @State private var settings = true
     @State private var error = ""
     @State private var busy = false
+    @State private var pasted = ""
 
     private var found: Transfer? {
         if let opened { return opened }
@@ -177,8 +231,18 @@ struct ImportSheet: View {
                             if opened == nil { error = "That passcode does not open this file." }
                         }
                     }
+                } else if file.data.isEmpty {
+                    Text("Paste your links here, one per line. A login link that contains get.php works too.").font(.body(15)).foregroundStyle(Color.soft)
+                    TextField("", text: $pasted, prompt: Text("http://example.com/get.php?…").foregroundStyle(Color.soft), axis: .vertical)
+                        .lineLimit(5...12).font(.body(16, .medium)).foregroundStyle(Color.ink).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .padding(14).background(Color.chip, in: RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Links")
+                    if !error.isEmpty { Text(error).font(.body(15)).foregroundStyle(Color(hex: 0xFF9A5C)) }
+                    button("Continue", ready: !pasted.isEmpty) {
+                        let t = ImportFile.links(pasted)
+                        if t.playlists.isEmpty { error = "No link was found in that text. A link starts with http:// or https://" } else { opened = t }
+                    }
                 } else {
-                    Note("Slate found no playlist in this file. It can read a Slate export, a text file with one link per line, or an M3U file.")
+                    Note("Slate found no playlist in this file. It can read a Slate export, an M3U file, or a text or Word file with one link per line. You can also go back and paste the links.")
                 }
             }
             .padding(20).padding(.top, 10)

@@ -29,7 +29,42 @@ public struct Transfer: Codable, Equatable, Sendable {
     public init() {}
 }
 
+/// One file out of a zip archive, which is what a Word document is.
+public struct ZipPart {
+    public let data: Data
+    public let deflated: Bool
+
+    public static func find(_ name: String, in zip: Data) -> ZipPart? {
+        let b = [UInt8](zip), want = Array(name.utf8)
+        guard b.count > 22, b[0] == 0x50, b[1] == 0x4B else { return nil }
+        func n(_ i: Int, _ c: Int) -> Int { i + c <= b.count ? (0..<c).reduce(0) { $0 | Int(b[i + $1]) << (8 * $1) } : 0 }
+        // The list of files at the end has the sizes. The headers in front often do not.
+        guard let end = (max(0, b.count - 65557)...(b.count - 22)).last(where: { n($0, 4) == 0x0605_4B50 }) else { return nil }
+        var i = n(end + 16, 4)
+        for _ in 0..<n(end + 10, 2) {
+            guard n(i, 4) == 0x0201_4B50 else { return nil }
+            let len = n(i + 28, 2)
+            if i + 46 + len <= b.count, Array(b[(i + 46)..<(i + 46 + len)]) == want {
+                let at = n(i + 42, 4), from = at + 30 + n(at + 26, 2) + n(at + 28, 2), size = n(i + 20, 4)
+                guard from + size <= b.count else { return nil }
+                return ZipPart(data: Data(b[from..<(from + size)]), deflated: n(i + 10, 2) == 8)
+            }
+            i += 46 + len + n(i + 30, 2) + n(i + 32, 2)
+        }
+        return nil
+    }
+}
+
 public enum ImportFile {
+    /// Paragraphs become lines, and the rest of the tags go.
+    public static func wordText(_ xml: Data) -> String {
+        var s = String(decoding: xml, as: UTF8.self)
+        s = s.replacingOccurrences(of: #"</w:p>|<w:br[^>]*>"#, with: "\n", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"<w:instrText.*?</w:instrText>|<[^>]+>"#, with: "", options: .regularExpression)
+        for (a, b) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")] { s = s.replacingOccurrences(of: a, with: b) }
+        return s
+    }
+
     public enum Kind: Equatable, Sendable {
         /// Made by Slate, and locked with a passcode.
         case locked
@@ -51,7 +86,9 @@ public enum ImportFile {
             return .found(t)
         }
         guard data.count < 1_000_000 else { return .nothing }
-        let t = links(String(decoding: data, as: UTF8.self))
+        // Some Windows editors save text as UTF-16.
+        let wide = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        let t = links(wide ? String(data: data, encoding: .utf16) ?? "" : String(decoding: data, as: UTF8.self))
         return t.playlists.isEmpty ? .nothing : .found(t)
     }
 

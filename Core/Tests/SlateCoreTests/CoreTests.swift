@@ -357,5 +357,13 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(f.playlists.first?.name, "Home"); XCTAssertNotNil(f.playlists.first?.file)
         XCTAssertEqual(ImportFile.read(Data(#"{"slate":1,"box":"x"}"#.utf8)), .locked)
         XCTAssertEqual(ImportFile.read(Data("hello".utf8)), .nothing)
+        // A Word document.
+        let word = Data(base64Encoded: "UEsDBBQAAAAAAO+gnV2DFtyMAQAAAAEAAAAFAAAAYS50eHR4UEsDBBQAAAAAAO+gnV2QdIg5egAAAHoAAAARAAAAd29yZC9kb2N1bWVudC54bWw8dzpwPjx3OnQ+VFY6IGh0dHA6Ly9hLnR2L2dldC5waHA/dXNlcm5hbWU9aiZhbXA7cGFzczwvdzp0Pjx3OnQ+d29yZD1rPC93OnQ+PC93OnA+PHc6cD48dzp0Pmh0dHBzOi8vYi50di94Lm0zdTwvdzp0PjwvdzpwPlBLAQIUAxQAAAAAAO+gnV2DFtyMAQAAAAEAAAAFAAAAAAAAAAAAAACAAQAAAABhLnR4dFBLAQIUAxQAAAAAAO+gnV2QdIg5egAAAHoAAAARAAAAAAAAAAAAAACAASQAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAgACAHIAAADNAAAAAAA=")!
+        let part = ZipPart.find("word/document.xml", in: word)
+        XCTAssertEqual(part?.deflated, false)
+        let w = ImportFile.links(ImportFile.wordText(part?.data ?? Data())).playlists
+        XCTAssertEqual(w.map(\.link), ["", "https://b.tv/x.m3u"]); XCTAssertEqual(w.first?.password, "k"); XCTAssertEqual(w.first?.name, "TV")
+        XCTAssertNil(ZipPart.find("word/document.xml", in: Data("PK nothing at all in here, honest".utf8)))
+        guard case .found = ImportFile.read("https://b.tv/x.m3u".data(using: .utf16)!) else { return XCTFail() }
     }
 }

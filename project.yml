@@ -64,6 +64,9 @@ targets:
           - CFBundleTypeName: Slate export
             LSHandlerRank: Owner
             LSItemContentTypes: [app.slate.export]
+          - CFBundleTypeName: Playlist
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.plain-text, public.m3u-playlist, public.rtf, org.openxmlformats.wordprocessingml.document]
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: app.slate.export
             UTTypeDescription: Slate export
