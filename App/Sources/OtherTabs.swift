@@ -30,6 +30,7 @@ struct TablesView: View {
                         Pills(items: league.groupings.map(\.rawValue), pick: Binding(get: { by.rawValue }, set: { grouping = TableGrouping(rawValue: $0) ?? .conference }))
                     }
                 }.padding(.horizontal, 16).padding(.bottom, 14)
+                if side == .form && !groups.isEmpty && app.form[league.path] == nil { Note("Loading the last games.").padding(.horizontal, 16).padding(.bottom, 12) }
                 if groups.isEmpty {
                     Note(half && !whole.isEmpty && (!league.isSoccer || app.seasonLoaded(league)) ? "The scores feed has no home and away numbers for this league." : "Loading the table.").padding(.horizontal, 16)
                 }

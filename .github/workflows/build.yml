@@ -78,7 +78,7 @@ jobs:
           xcrun simctl launch "$DEV" app.slate.sports; sleep 8; xcrun simctl io "$DEV" screenshot shots/Setup.png
           for s in "My Sports" "All Events" Following Networks "Edit list" "Pick teams" Sheet Play Mini Tables "Tables form" "Tables NBA" Channels Settings; do
             SIMCTL_CHILD_SLATE_DEMO="$PWD/demo.m3u" SIMCTL_CHILD_SLATE_SHOW="$s" xcrun simctl launch --terminate-running-process "$DEV" app.slate.sports
-            sleep 16; xcrun simctl io "$DEV" screenshot "shots/$s.png"
+            sleep $([ "$s" = "Tables form" ] && echo 40 || echo 16); xcrun simctl io "$DEV" screenshot "shots/$s.png"
             xcrun simctl spawn "$DEV" launchctl list | grep -q app.slate.sports || echo "::error::The app closed on $s"
           done
           for f in shots/*.png; do sips -Z 1100 "$f" >/dev/null; done

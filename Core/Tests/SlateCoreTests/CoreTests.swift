@@ -115,7 +115,7 @@ final class FeedTests: XCTestCase {
             guard let d = try? Data(contentsOf: URL(fileURLWithPath: "\(f)/\(l.isSoccer ? "" : "d_")\(n).json")) else { continue }
             let t = try XCTUnwrap(ESPN.table(d, league: l))
             var games: [SeasonGame] = []
-            if l.isSoccer, let y = try? Data(contentsOf: URL(fileURLWithPath: "\(f)/y_\(n).json")) { games = ESPN.counted(ESPN.season(y), in: t) }
+            if l.isSoccer, let y = try? Data(contentsOf: URL(fileURLWithPath: "\(f)/y_\(n).json")) { let a = Date(); games = ESPN.counted(ESPN.season(y), in: t); print("season", -a.timeIntervalSinceNow) }
             for (s, x) in [(TableSide.all, t), (.home, ESPN.side(t, home: true, league: l, season: games) ?? []), (.form, t)] {
                 print("==", l.name, s.rawValue, l.columns(s).map(\.title), games.count)
                 for g in x { for r in g.rows.prefix(s == .all ? 9 : 3) { print(g.name.prefix(8), r.rank, r.team.short, l.columns(s).map { r[$0.key] }, r.note, r.division) } }

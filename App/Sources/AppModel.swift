@@ -586,10 +586,13 @@ final class AppModel {
         var years = [y]
         if m < 8 { years.append(y - 1) }
         if m > 10 { years.append(y + 1) }
-        let games = await withTaskGroup(of: [SeasonGame].self) { g in
-            for y in years { g.addTask { (try? await Net.get(l.year(y))).map(ESPN.season) ?? [] } }
-            return await g.reduce(into: []) { $0 += $1 }
-        }
+        // Its own task, so leaving the screen or changing the tab does not cut the download short.
+        let games = await Task.detached(priority: .userInitiated) { [years] in
+            await withTaskGroup(of: [SeasonGame].self) { g in
+                for y in years { g.addTask { (try? await Net.get(l.year(y))).map(ESPN.season) ?? [] } }
+                return await g.reduce(into: [SeasonGame]()) { $0 += $1 }
+            }
+        }.value
         guard !games.isEmpty else { seasonTimes[l.path] = nil; return }
         let r = await Task.detached { () -> ([SeasonGame], [String: Team], [String: [Character]]) in
             let s = ESPN.counted(games, in: table)
