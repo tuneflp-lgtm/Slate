@@ -9,6 +9,15 @@ struct SetupView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Add your playlist").font(.head(40)).foregroundStyle(Color.ink).padding(.top, 24)
+                ImportButton {
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.and.arrow.down").font(.system(size: 19, weight: .semibold)).foregroundStyle(Color.accent)
+                        RowText(title: "Import from a file", detail: "A Slate export, a list of links or an M3U file")
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
+                    }
+                    .padding(14).background(Color.card, in: RoundedRectangle(cornerRadius: 18))
+                }
+                Text("Or type it in").font(.head(26)).foregroundStyle(Color.ink)
                 PlaylistForm(playlist: Playlist(), action: "Find my games") {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("What do you watch?").font(.head(26)).foregroundStyle(Color.ink)
@@ -82,6 +91,7 @@ struct PlaylistForm<Extra: View>: View {
     @ViewBuilder var extra: () -> Extra
     let done: () -> Void
     @State private var secret = ""
+    @State private var guide = ""
     @State private var error = ""
     @State private var busy = false
 
@@ -99,10 +109,13 @@ struct PlaylistForm<Extra: View>: View {
                 Field(label: "Server", text: $playlist.server, hint: "http://example.com:8080", kind: .URL)
                 Field(label: "Username", text: $playlist.user)
                 Field(label: "Password", text: $secret, secure: true)
+            } else if playlist.isFile {
+                Text("This playlist came from a file. To change its channels, import a newer file and delete this one.").font(.body(15)).foregroundStyle(Color.soft)
             } else {
                 Field(label: "Link", text: $secret, hint: "http://example.com/get.php?…", kind: .URL)
             }
             Field(label: "Name (optional)", text: $playlist.name)
+            Field(label: "TV guide link (optional)", text: $guide, hint: "Leave empty to use the playlist's own", kind: .URL)
             extra()
             if !error.isEmpty { Text(error).font(.body(15)).foregroundStyle(Color(hex: 0xFF9A5C)) }
             Button { go() } label: {
@@ -114,14 +127,14 @@ struct PlaylistForm<Extra: View>: View {
             }
             .buttonStyle(.press).disabled(!ready || busy)
         }
-        .onAppear { if secret.isEmpty { secret = playlist.secret } }
+        .onAppear { if secret.isEmpty { secret = playlist.secret; guide = playlist.guide } }
     }
 
     private func go() {
         busy = true; error = ""
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         Task {
-            let e = await app.save(playlist, secret: secret.trimmingCharacters(in: .whitespacesAndNewlines))
+            let e = await app.save(playlist, secret: secret.trimmingCharacters(in: .whitespacesAndNewlines), guide: guide.trimmingCharacters(in: .whitespacesAndNewlines))
             busy = false
             if let e { error = e } else { done(); await app.refreshGames(force: true) }
         }

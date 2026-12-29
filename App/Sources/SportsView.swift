@@ -253,7 +253,6 @@ private struct MySports: View {
         let hero = Self.hero(main, app)
         LazyVStack(alignment: .leading, spacing: 16) {
             if !hero.isEmpty { Hero(games: hero) }
-            UnclearRow().padding(.horizontal, 16)
             if app.prefs.following.isEmpty {
                 Note("Follow a team or league and its games show up here.").padding(.horizontal, 16)
                 Button { app.section = .following } label: { Text("Pick your teams").font(.body(16, .semibold)).foregroundStyle(Color.ink).outlined(true) }.buttonStyle(.press).padding(.horizontal, 16)
@@ -757,31 +756,41 @@ private struct PickTeams: View {
 private struct NetworksPage: View {
     @Environment(AppModel.self) private var app
     @State private var choose: SportNetwork?
+    @State private var edit = false
 
     var body: some View {
-        let found = SportNetwork.all.map { ($0, app.channels($0)) }
-        let sections = SportNetwork.all.map(\.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let mine = app.myNetworks
+        let sections = mine.map(\.network.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         LazyVStack(alignment: .leading, spacing: 10) {
-            Text("Sports channels found in your playlists by name.").font(.body(15, .semibold)).foregroundStyle(Color.soft)
+            HStack {
+                Text("\(mine.count) sports channels from your playlists").font(.body(15, .semibold)).foregroundStyle(Color.soft)
+                Spacer()
+                Button("Edit") { edit = true }.font(.body(15, .semibold)).foregroundStyle(Color.accent).frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            }
+            if mine.isEmpty { Note("None of the sports channels Slate knows are in your playlists. Check your filters in Settings, or tap Edit to choose channels yourself.") }
             ForEach(sections, id: \.self) { s in
                 Text(s).font(.body(17, .semibold)).foregroundStyle(Color(hex: 0xC4C7CC)).padding(.top, 8).accessibilityAddTraits(.isHeader)
-                ForEach(found.filter { $0.0.section == s }, id: \.0.id) { n, c in row(n, c) }
+                ForEach(mine.filter { $0.network.section == s }, id: \.network.id) { n, c in row(n, c) }
             }
         }
         .padding(.horizontal, 16)
         .sheet(item: $choose) { n in ChooseChannel(network: n) }
+        .sheet(isPresented: $edit) { NetworkPicker() }
     }
 
     private func row(_ n: SportNetwork, _ c: [Channel]) -> some View {
         HStack(spacing: 0) {
-            Button { if let first = c.first { app.player.play(first, game: nil, options: Array(c.prefix(12))) } else { choose = n } } label: {
+            Button { if let first = c.first { app.player.play(first, game: nil, options: Array(c.prefix(12))) } } label: {
                 HStack(spacing: 14) {
                     Picture(url: c.first?.logo ?? "", size: 44) {
                         RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x303235)).overlay(Text(n.name.split(separator: " ").first.map(String.init) ?? "").font(.head(14)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.5).padding(3))
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(n.name).font(.head(19)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(c.first.map(now) ?? "Not found. Choose a channel").font(.body(14, .semibold)).foregroundStyle(Color.soft).lineLimit(1)
+                        Text(c.first.flatMap(app.onNow)?.title ?? "No guide info").font(.body(14, .semibold)).foregroundStyle(Color.soft).lineLimit(1)
+                        if let next = c.first.flatMap(app.next) {
+                            Text("\(next.start.formatted(date: .omitted, time: .shortened))  \(next.title)").font(.body(13)).foregroundStyle(Color.soft).lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -792,9 +801,64 @@ private struct NetworksPage: View {
                     .buttonStyle(.press).accessibilityLabel("\(c.count - 1) more channels for \(n.name)")
             }
         }
-        .padding(.leading, 14).padding(.trailing, 6).frame(height: 68).background(Color.chip.opacity(c.isEmpty ? 0.55 : 1), in: RoundedRectangle(cornerRadius: 16)).opacity(c.isEmpty ? 0.6 : 1)
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 10).frame(minHeight: 68).background(Color.chip, in: RoundedRectangle(cornerRadius: 16))
     }
-    private func now(_ c: Channel) -> String { app.onAir[Words.fold(c.guideID)] ?? "No guide info" }
+}
+
+/// The networks found in the playlists, all ticked at first.
+struct NetworkPicker: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var choose: SportNetwork?
+
+    var body: some View {
+        let all = SportNetwork.all.map { (network: $0, best: app.channels($0).first) }
+        let found = all.filter { $0.best != nil }, missing = all.filter { $0.best == nil }
+        let sections = found.map(\.network.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if app.syncing || !app.loaded { Note(app.syncStep.isEmpty ? "Loading your channels." : app.syncStep + ".") }
+                    Text("Found \(found.count) of \(all.count)").font(.head(34)).foregroundStyle(Color.ink)
+                    Text("These are the English channels known to show your sports. Untick any you don't want in Networks.").font(.body(15)).foregroundStyle(Color.soft)
+                    ForEach(sections, id: \.self) { s in
+                        title(s)
+                        ForEach(found.filter { $0.network.section == s }, id: \.network.id) { n, c in
+                            let on = !app.prefs.networksOff.contains(n.id)
+                            Button { if on { app.prefs.networksOff.insert(n.id) } else { app.prefs.networksOff.remove(n.id) } } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22)).foregroundStyle(on ? Color.accent : Color.soft)
+                                    text(n.name, c?.name ?? "")
+                                    Text(c?.quality.label ?? "").font(.body(13)).foregroundStyle(Color.soft)
+                                }
+                                .padding(.horizontal, 14).frame(minHeight: 58).background(Color.card, in: RoundedRectangle(cornerRadius: 16))
+                            }
+                            .buttonStyle(.press).accessibilityAddTraits(on ? .isSelected : []).sensoryFeedback(.selection, trigger: on)
+                        }
+                    }
+                    if !missing.isEmpty {
+                        title("Not found")
+                        ForEach(missing, id: \.network.id) { n, _ in
+                            Button { choose = n } label: {
+                                HStack { text(n.name, ""); Text("Choose").font(.body(14, .semibold)).foregroundStyle(Color.accent) }
+                                    .padding(.horizontal, 14).frame(minHeight: 50).background(Color.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+                            }.buttonStyle(.press)
+                        }
+                    }
+                }.padding(16)
+            }
+            .page("Your networks")
+            .toolbar { Button("Done") { dismiss() }.font(.body(17, .semibold)) }
+            .sheet(item: $choose) { n in ChooseChannel(network: n) }
+        }.tint(.accent)
+    }
+    private func title(_ s: String) -> some View { Text(s).font(.body(17, .semibold)).foregroundStyle(Color(hex: 0xC4C7CC)).padding(.top, 12).accessibilityAddTraits(.isHeader) }
+    private func text(_ a: String, _ b: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(a).font(.body(16, .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+            if !b.isEmpty { Text(b).font(.body(13)).foregroundStyle(Color.soft).lineLimit(1) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 /// All channels that fit a network, or a search when none was found.

@@ -48,26 +48,52 @@ public struct Channel: Identifiable, Hashable, Sendable {
         self.language = language; self.country = country; self.quality = quality
     }
 
-    public var hasLabel: Bool { !language.isEmpty || !country.isEmpty }
+    /// Where this channel's programmes are kept. Without a guide id, its name is used.
+    public var guideKey: String {
+        guideID.isEmpty ? "name:" + Matcher.core(Words.words(name)) + ":" + country : Words.fold(guideID)
+    }
 }
 
-/// Which channels the app may use.
+/// Which channels the app may use. A channel has to pass every filter that is set.
 public struct ChannelFilter: Codable, Equatable, Sendable {
     /// Empty means every language.
     public var languages: Set<String> = []
     /// Empty means every country.
     public var countries: Set<String> = []
-    public var keepUnlabelled = true
+    /// Groups of a playlist that the user switched off.
+    public var hiddenGroups: Set<String> = []
     public var hideAdult = true
     public init() {}
 
-    public func allows(_ c: Channel) -> Bool {
-        if hideAdult && ChannelLabel.isAdult(c) { return false }
-        if languages.isEmpty && countries.isEmpty { return true }
-        if !c.hasLabel { return keepUnlabelled }
-        // A channel can name only one of the two. The missing one never rules it out.
-        if !languages.isEmpty && !c.language.isEmpty && !languages.contains(c.language) { return false }
-        if !countries.isEmpty && !c.country.isEmpty && !countries.contains(c.country) { return false }
-        return true
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        languages = try c.decodeIfPresent(Set<String>.self, forKey: .languages) ?? []
+        countries = try c.decodeIfPresent(Set<String>.self, forKey: .countries) ?? []
+        hiddenGroups = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenGroups) ?? []
+        hideAdult = try c.decodeIfPresent(Bool.self, forKey: .hideAdult) ?? true
     }
+
+    /// Why a channel is left out.
+    public enum Reason: String, Sendable, CaseIterable {
+        case unsure = "No language or country in the name"
+        case language = "Other language"
+        case country = "Other country"
+        case group = "Group switched off"
+        case adult = "Adult"
+    }
+
+    /// Nil when the channel may be used. Without a label a channel stays out,
+    /// unless its name is on the list of (English) channels known to show sport.
+    public func hides(_ c: Channel) -> Reason? {
+        if hideAdult && ChannelLabel.isAdult(c) { return .adult }
+        if hiddenGroups.contains(c.group) { return .group }
+        if !c.language.isEmpty && !languages.isEmpty && !languages.contains(c.language) { return .language }
+        if !c.country.isEmpty && !countries.isEmpty && !countries.contains(c.country) { return .country }
+        let noLanguage = !languages.isEmpty && c.language.isEmpty, noCountry = !countries.isEmpty && c.country.isEmpty
+        guard noLanguage || noCountry else { return nil }
+        guard SportNetwork.knows(c) else { return .unsure }
+        return noLanguage && !languages.contains("English") ? .language : nil
+    }
+
+    public func allows(_ c: Channel) -> Bool { hides(c) == nil }
 }

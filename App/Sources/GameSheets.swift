@@ -51,7 +51,7 @@ struct MatchSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if s.isEmpty {
                         Text(app.channels.isEmpty ? "Your channels are still loading." :
-                             "No channel in your playlist names this game yet. Event channels are often renamed shortly before the start. Your language and country filters can also hide a channel.")
+                             "No channel in your playlist names this game yet. Event channels are often renamed shortly before the start. Your filters can also hide a channel.")
                             .font(.body(16)).foregroundStyle(Color.ink).padding(.vertical, 8)
                     }
                     ForEach(Array(s.enumerated()), id: \.element.id) { i, c in
@@ -71,6 +71,20 @@ struct MatchSheet: View {
                     }
                     if g.state != .live && !s.isEmpty && g.state == .before {
                         Text("Starts \(g.start.formatted(date: .abbreviated, time: .shortened)). Channels may show something else until then.").font(.body(14)).foregroundStyle(Color.soft)
+                    }
+                    let usual = g.state == .over ? [] : app.usual(g).filter { !s.contains($0) }.prefix(6)
+                    if !usual.isEmpty {
+                        Text("These often show the \(g.league)").font(.body(15, .semibold)).foregroundStyle(Color.soft).padding(.top, 10)
+                        ForEach(usual) { c in
+                            Button { dismiss(); app.player.play(c, game: nil, options: [c]) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.name).font(.body(16, .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                                    Text(app.onNow(c).map { "Now: " + $0.title } ?? "Not confirmed for this game").font(.body(14)).foregroundStyle(Color.soft).lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
+                                .background(Color.chip, in: RoundedRectangle(cornerRadius: 14))
+                            }.buttonStyle(.press)
+                        }
                     }
                     ForEach([g.a, g.b].compactMap { $0 }) { t in FollowRow(team: t) }
                 }
@@ -138,67 +152,3 @@ struct FollowRow: View {
     }
 }
 
-/// Channels that name one team only. The app asks once and remembers.
-struct UnclearRow: View {
-    @Environment(AppModel.self) private var app
-    @State private var show = false
-    var body: some View {
-        let n = app.links.unclear.count
-        if n > 0 {
-            Button { show = true } label: {
-                HStack {
-                    Text(n == 1 ? "1 channel needs your answer" : "\(n) channels need your answer").font(.body(15, .semibold)).foregroundStyle(Color.ink)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
-                }
-                .padding(.horizontal, 14).frame(height: 48).background(Color.chip, in: RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.press)
-            .sheet(isPresented: $show) { FixMatch() }
-        }
-    }
-}
-
-struct FixMatch: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var done = Set<String>()
-    var body: some View {
-        let u = app.links.unclear.first { !done.contains($0.channel) }
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Which game is this?").font(.head(30)).foregroundStyle(Color.ink)
-            if let u {
-                Text("Pick the game and the app will remember it.").font(.body(16)).foregroundStyle(Color.soft)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Name in your playlist").font(.body(13)).foregroundStyle(Color.soft)
-                    Text(u.name).font(.body(17, .semibold)).foregroundStyle(Color.ink)
-                }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.chip, in: RoundedRectangle(cornerRadius: 14))
-                ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(u.games.compactMap { id in app.games.first { $0.id == id } }) { g in
-                            choice(g.name, "\(g.league), \(g.state == .live ? "live now" : g.start.formatted(date: .abbreviated, time: .shortened))") { app.answer(u, game: g.id); done.insert(u.channel) }
-                        }
-                        choice("None of these, leave it out", "") { app.answer(u, game: nil); done.insert(u.channel) }
-                    }
-                }
-            } else {
-                Text("All done.").font(.body(17)).foregroundStyle(Color.ink)
-                Spacer()
-            }
-        }
-        .padding(20).padding(.top, 10)
-        .background(Color.card.ignoresSafeArea())
-        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        .onChange(of: u == nil) { _, none in if none { dismiss() } }
-    }
-    private func choice(_ t: String, _ d: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t).font(.body(17, .semibold)).foregroundStyle(Color.ink)
-                if !d.isEmpty { Text(d).font(.body(14)).foregroundStyle(Color.soft) }
-            }
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(14).background(Color.raised, in: RoundedRectangle(cornerRadius: 14))
-        }.buttonStyle(.press)
-    }
-}

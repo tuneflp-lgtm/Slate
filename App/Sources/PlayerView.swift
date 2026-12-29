@@ -198,9 +198,10 @@ struct PlayerView: View {
                 else if let c = p.channel {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(c.name).font(.head(28)).foregroundStyle(Color.ink)
-                        Text(app.now(c)).font(.body(15)).foregroundStyle(Color.soft)
+                        if app.onNow(c) == nil { Text(c.group).font(.body(15)).foregroundStyle(Color.soft) }
                     }.padding(16)
                 }
+                if let c = p.channel, app.onNow(c) != nil || app.next(c) != nil { NowNext(now: app.onNow(c), next: app.next(c)).padding(.horizontal, 16) }
                 VStack(alignment: .leading, spacing: 8) {
                     if !p.note.isEmpty { Note(p.note) }
                     if p.game != nil {

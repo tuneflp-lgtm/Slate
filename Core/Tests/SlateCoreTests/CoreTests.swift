@@ -56,9 +56,17 @@ final class PlaylistTests: XCTestCase {
         f.languages = ["English"]; f.countries = ["UK"]
         func ok(_ n: String, _ g: String = "") -> Bool { f.allows(Channel(id: n, playlist: "p", name: n, group: g)) }
         XCTAssertTrue(ok("UK| Sky")); XCTAssertFalse(ok("US| ESPN")); XCTAssertFalse(ok("FR| Canal"))
-        XCTAssertTrue(ok("Event 1"))
-        f.keepUnlabelled = false
-        XCTAssertFalse(ok("Event 1"))
+        // Nothing to go by: out, unless the name is on the list.
+        XCTAssertFalse(ok("Event 1")); XCTAssertFalse(ok("EN| Movies 1"))
+        XCTAssertTrue(ok("Sky Sports Main Event HD")); XCTAssertTrue(ok("EN| TNT Sports 1")); XCTAssertFalse(ok("CBS Reality"))
+        f.hiddenGroups = ["24/7"]
+        XCTAssertFalse(ok("UK| Sky", "24/7"))
+        XCTAssertEqual(ChannelFilter().hides(Channel(id: "", playlist: "", name: "Event 1", group: "")), nil)
+        f.languages = ["Spanish"]; f.countries = []
+        XCTAssertFalse(ok("Sky Sports Main Event HD"))
+        // Settings from an older version still load.
+        XCTAssertEqual(try? JSONDecoder().decode(ChannelFilter.self, from: Data(#"{"languages":["English"],"countries":[],"keepUnlabelled":true,"hideAdult":true}"#.utf8)).languages, ["English"])
+        f = ChannelFilter()
         XCTAssertFalse(ok("UK| x", "XXX"))
     }
 
@@ -187,17 +195,17 @@ final class MatcherTests: XCTestCase {
         game("ny", .nhl, "NHL", team("New York Rangers", "Rangers", "Rangers", "New York"), team("Los Angeles Kings", "Kings", "Kings", "Los Angeles"), ["NHL Net"]),
         Game(id: "uf", sport: .ufc, league: "UFC", start: t0, state: .before, title: "UFC 324: Gaethje vs. Pimblett"),
     ]
-    func run(_ names: [(String, String)], guide: [Programme] = [], answers: [String: String] = [:]) -> ([String: String], [String]) {
+    func run(_ names: [(String, String)], guide: [Programme] = []) -> [String: String] {
         let ch = names.map { Channel(id: $0.0, playlist: "p", name: $0.0, group: $0.1, guideID: $0.0 == "UK| TNT 1" ? "TNT.uk" : "") }
-        let l = Matcher(games: games).link(channels: ch, programmes: guide, answers: answers)
+        let l = Matcher(games: games).link(channels: ch, programmes: guide)
         var d: [String: String] = [:]
         for (g, list) in l.games { for c in list { d[c.channel] = (d[c.channel].map { $0 + "," } ?? "") + "\(g):\(c.reason)" } }
-        return (d, l.unclear.map(\.channel))
+        return d
     }
 
     func testLinks() {
         let guide = [Programme(channel: "tnt.uk", start: t0.addingTimeInterval(-1800), end: t0.addingTimeInterval(7200), title: "Live: Man Utd v Newcastle")]
-        let (d, u) = run([
+        let d = run([
             ("EPL 03: Manchester United vs Newcastle United 19:30", ""), ("UK| MAN UTD V NEWCASTLE FHD", ""),
             ("Wolves v Spurs", "EPL"), ("NBA 05 | Spurs @ Timberwolves", "NBA"), ("LIGUE1+ | PSG - Olympique Marseille", ""),
             ("NBA: LOS ANGELES LAKERS", "NBA TEAMS"), ("US| ESPN FHD", ""), ("US: USA NETWORK HD", ""), ("US| NHL NETWORK", ""),
@@ -211,14 +219,6 @@ final class MatcherTests: XCTestCase {
             "NBA: LOS ANGELES LAKERS": "lk:teamChannel", "US| ESPN FHD": "lk:broadcaster", "US: USA NETWORK HD": "mu:broadcaster",
             "US| NHL NETWORK": "ny:broadcaster", "UK| TNT 1": "mu:guide", "PPV 1: UFC 324": "uf:name",
         ])
-        XCTAssertEqual(u, ["EVENT 7: Newcastle"])
-    }
-
-    func testAnswers() {
-        let k = Matcher.answerKey("EVENT 7: Newcastle")
-        XCTAssertEqual(run([("EVENT 7: Newcastle", "Live events")], answers: [k: "mu"]).0, ["EVENT 7: Newcastle": "mu:answer"])
-        let none = run([("EVENT 7: Newcastle", "Live events")], answers: [k: ""])
-        XCTAssertTrue(none.0.isEmpty && none.1.isEmpty)
     }
 
     func testRealFeedGames() throws {
@@ -320,5 +320,42 @@ final class LookTests: XCTestCase {
         let r = f("US| NFL NETWORK FHD", "US: NFL REDZONE", "CA| NBA TV CANADA", "US| NBA TV", "US| ESPN HD", "US| ESPN 2", "US| ESPN DEPORTES", "FR| BEIN SPORTS 1", "CNN")
         XCTAssertEqual(r, ["NFL Network": ["US| NFL NETWORK FHD"], "NFL RedZone": ["US: NFL REDZONE"], "NBA TV Canada": ["CA| NBA TV CANADA"], "NBA TV": ["US| NBA TV"],
                            "ESPN": ["US| ESPN HD"], "ESPN2": ["US| ESPN 2"], "beIN Sports": ["FR| BEIN SPORTS 1"]])
+    }
+
+    func testNetworkNames() {
+        func f(_ n: String) -> [String] { SportNetwork.find([Channel(id: "x", playlist: "p", name: n, group: "")]).keys.sorted() }
+        XCTAssertEqual(f("UK| TNT SPORTS 2 FHD"), ["TNT Sports 2"]); XCTAssertEqual(f("TNT SPORTS 4K"), ["TNT Sports 1"])
+        XCTAssertEqual(f("CA: TSN 4"), ["TSN 4"]); XCTAssertEqual(f("CA| TSN5 HD"), ["TSN 5"]); XCTAssertEqual(f("CA| TSN"), ["TSN 1"])
+        XCTAssertEqual(f("US| TNT HD"), ["TNT"]); XCTAssertEqual(f("RO| TNT"), []); XCTAssertEqual(f("USA NETWORK"), ["USA Network"])
+        XCTAssertEqual(f("US| FOX 11 LOS ANGELES"), ["FOX"]); XCTAssertEqual(f("US| FOX NEWS"), []); XCTAssertEqual(f("US| CBS SPORTS NETWORK HD"), ["CBS Sports Network"])
+        XCTAssertEqual(f("US| ESPN+ 12"), []); XCTAssertEqual(f("AU| ABC"), []); XCTAssertEqual(f("CA| SPORTSNET ONE"), ["Sportsnet One"])
+        XCTAssertEqual(Set(SportNetwork.all.map(\.id)).count, SportNetwork.all.count)
+        XCTAssertGreaterThan(SportNetwork.all.count, 60)
+    }
+
+    func testGuideByName() {
+        let t = ESPN.utc(2026, 12, 29, 20, 0, 0)!
+        func c(_ n: String, _ g: String = "") -> Channel { Channel(id: n, playlist: "p", name: n, group: "", guideID: g) }
+        let list = [c("US| ESPN FHD"), c("UK| FOX", "fox.uk"), c("US| FOX", "wrong"), c("CA| TSN 1", "tsn1.ca")]
+        let w = GuideParser.wanted(list) { _ in t.addingTimeInterval(86400) }
+        func p(_ c: String, _ s: String) -> String { "<programme start=\"20261229200000 +0000\" stop=\"20261229210000 +0000\" channel=\"\(c)\"><title>\(s)</title></programme>" }
+        let x = "<tv><channel id=\"ESPN.us\"><display-name>ESPN HD</display-name></channel><channel id=\"Fox.us\"><display-name>FOX</display-name></channel><channel id=\"tsn1.ca\"><display-name>TSN 1</display-name></channel>"
+            + p("ESPN.us", "Lakers") + p("Fox.us", "NFL") + p("tsn1.ca", "Leafs") + p("other", "x") + "</tv>"
+        let s = Schedule(GuideParser(channels: w.keep, names: w.names, from: t).parse(Data(x.utf8)))
+        XCTAssertEqual(list.map { s.now($0, at: t)?.title }, ["Lakers", nil, "NFL", "Leafs"])
+        XCTAssertNil(s.next(list[0], at: t))
+    }
+
+    func testImport() {
+        let text = "My TV: http://a.tv:8080/get.php?username=joe&password=p%401&type=m3u_plus\r\nhttp://a.tv:8080/xmltv.php?username=joe&password=x\n# note\nhttps://b.tv/list.m3u8\nhttps://b.tv/list.m3u8"
+        guard case .found(let t) = ImportFile.read(Data(text.utf8)) else { return XCTFail() }
+        XCTAssertEqual(t.playlists.count, 2)
+        XCTAssertEqual(t.playlists[0].name, "My TV"); XCTAssertEqual(t.playlists[0].server, "http://a.tv:8080")
+        XCTAssertEqual(t.playlists[0].user, "joe"); XCTAssertEqual(t.playlists[0].password, "p@1")
+        XCTAssertTrue(t.playlists[0].guide.contains("xmltv.php")); XCTAssertEqual(t.playlists[1].link, "https://b.tv/list.m3u8")
+        guard case .found(let f) = ImportFile.read(Data("#EXTM3U\n#EXTINF:-1,ESPN\nhttp://x/1".utf8), name: "Home.m3u") else { return XCTFail() }
+        XCTAssertEqual(f.playlists.first?.name, "Home"); XCTAssertNotNil(f.playlists.first?.file)
+        XCTAssertEqual(ImportFile.read(Data(#"{"slate":1,"box":"x"}"#.utf8)), .locked)
+        XCTAssertEqual(ImportFile.read(Data("hello".utf8)), .nothing)
     }
 }

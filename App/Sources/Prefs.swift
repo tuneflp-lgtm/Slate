@@ -14,7 +14,8 @@ struct Prefs: Codable, Equatable {
     var hiddenLeagues: Set<String> = []
     var otherLeagues = false
     var networks: [String: String] = [:]
-    var answers: [String: String] = [:]
+    /// Networks the user unticked.
+    var networksOff: Set<String> = []
     var reminders: Set<String> = []
     var muted: Set<String> = []
 
@@ -114,6 +115,15 @@ struct Playlist: Codable, Identifiable, Equatable {
         get { Secrets.get(id) }
         nonmutating set { Secrets.set(id, newValue) }
     }
+    /// The user's own TV guide link.
+    var guide: String {
+        get { Secrets.get(id + ".myguide") }
+        nonmutating set { Secrets.set(id + ".myguide", newValue) }
+    }
+    /// A playlist that was read from a file keeps a copy of it on the phone.
+    static let fileMark = "slate-file://"
+    var isFile: Bool { kind == .m3u && secret.hasPrefix(Self.fileMark) }
+    var fileName: String { "playlist-\(id).m3u" }
     var login: Xtream? {
         kind == .xtream ? Xtream(server: server, user: user, password: secret) : Xtream(m3uLink: secret)
     }

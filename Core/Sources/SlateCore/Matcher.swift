@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a channel was linked to a game. Better reasons come first.
 public enum LinkReason: Int, Codable, Sendable, Comparable {
-    case answer = 0, name, guide, teamChannel, broadcaster
+    case name = 1, guide, teamChannel, broadcaster
     public static func < (a: LinkReason, b: LinkReason) -> Bool { a.rawValue < b.rawValue }
 }
 
@@ -12,17 +12,8 @@ public struct GameLink: Codable, Hashable, Sendable {
     public init(channel: String, reason: LinkReason) { self.channel = channel; self.reason = reason }
 }
 
-/// A channel that names only one team, so the app asks which game it is.
-public struct Unclear: Codable, Hashable, Sendable, Identifiable {
-    public var channel: String
-    public var name: String
-    public var games: [String]
-    public var id: String { channel }
-}
-
 public struct Links: Codable, Sendable, Equatable {
     public var games: [String: [GameLink]] = [:]
-    public var unclear: [Unclear] = []
     public init() {}
 }
 
@@ -210,9 +201,6 @@ public struct Matcher {
             && own.isDisjoint(with: Self.youthWords) == words.isDisjoint(with: Self.youthWords)
     }
 
-    /// Settings key for an answer. The channel's text is used, because event channels are renamed for every game.
-    public static func answerKey(_ channelName: String) -> String { Words.words(channelName).joined(separator: " ") }
-
     static let noise: Set<String> = ["hd", "fhd", "uhd", "4k", "8k", "sd", "hevc", "h265", "h264", "raw", "1080p", "720p", "1080", "720", "50fps", "60fps", "vip", "backup", "east", "west", "feed"]
 
     /// A channel's own name, without country, quality and other tags: "US| ESPN 2 FHD" gives "espn 2".
@@ -224,10 +212,8 @@ public struct Matcher {
 
     /// - Parameters:
     ///   - programmes: guide entries around today's games
-    ///   - answers: answerKey to game id, or "" for "leave it out"
-    public func link(channels: [Channel], programmes: [Programme] = [], answers: [String: String] = [:]) -> Links {
+    public func link(channels: [Channel], programmes: [Programme] = []) -> Links {
         var best: [Int: [String: LinkReason]] = [:]
-        var unclear: [Unclear] = []
         var ids: [String: Int] = [:]
         for (i, g) in games.enumerated() { ids[g.id] = i }
         func add(_ g: Int, _ c: String, _ r: LinkReason) {
@@ -251,13 +237,9 @@ public struct Matcher {
         var byGuide: [String: [String]] = [:]
 
         for c in channels {
-            if !c.guideID.isEmpty { byGuide[Words.fold(c.guideID), default: []].append(c.id) }
+            if !programmes.isEmpty { byGuide[c.guideKey, default: []].append(c.id) }
             let words = Words.words(c.name)
             if words.isEmpty { continue }
-            if !answers.isEmpty, let a = answers[words.joined(separator: " ")] {
-                if let g = ids[a] { add(g, c.id, .answer); continue }
-                if a.isEmpty { continue }
-            }
             let set = Set(words)
             if !set.isDisjoint(with: Self.replayWords) { continue }
             if !stations.isEmpty, let on = stations[Self.core(words)] {
@@ -284,8 +266,6 @@ public struct Matcher {
             if home.count == 1 && strong.count == 1 && games[home[0]].sport != .soccer {
                 // "NBA: LAKERS" is the Lakers' own channel.
                 add(home[0], c.id, .teamChannel)
-            } else if !around.isDisjoint(with: Self.eventWords) {
-                unclear.append(Unclear(channel: c.id, name: c.name, games: options.sorted().map { games[$0].id }))
             }
         }
 
@@ -303,12 +283,10 @@ public struct Matcher {
         }
 
         var out = Links()
-        let linked = Set(best.values.flatMap(\.keys))
         for (g, list) in best {
             out.games[games[g].id] = list.map { GameLink(channel: $0.key, reason: $0.value) }
                 .sorted { ($0.reason, $0.channel) < ($1.reason, $1.channel) }
         }
-        out.unclear = unclear.filter { !linked.contains($0.channel) }
         return out
     }
 

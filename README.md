@@ -4,6 +4,10 @@ A sports-first IPTV player for iPhone. It reads your playlist (Xtream login or M
 
 Slate comes with no channels. You bring your own playlist, and your login stays on your phone.
 
+## Moving your playlists
+
+Settings, Export and import makes one file with your playlists, logins and settings. It is locked with a passcode you choose (AES-GCM, with a key from PBKDF2). Slate also imports M3U files, and text files with one playlist link per line.
+
 ## Install
 
 Download `Slate.ipa` from the [latest release](../../releases/latest) and sideload it with SideStore, AltStore or Sideloadly. It needs iOS 17 or later. With a free Apple ID, the app has to be refreshed every 7 days.

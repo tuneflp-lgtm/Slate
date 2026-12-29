@@ -209,8 +209,11 @@ struct ChannelsView: View {
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.soft) }.accessibilityLabel("Clear search") }
             }
             .padding(.horizontal, 14).frame(height: 48).background(Color.chip, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 16)
+            Pills(items: ["Channels", "Guide"], pick: Binding(get: { app.showGuide ? "Guide" : "Channels" }, set: { app.showGuide = $0 == "Guide" })).padding(.horizontal, 16)
             if searched.isEmpty { Chips(items: ["Sports", "On a game now", "All"], label: { $0 }, pick: $kind) }
-            if l.isEmpty {
+            if app.showGuide && !l.isEmpty {
+                GuideGrid(channels: l, list: searched.isEmpty ? kind : searched)
+            } else if l.isEmpty {
                 Note(app.syncing ? "\(app.syncStep)." : !searched.isEmpty ? "No channel matches “\(searched)”." : "No channels here. Check your filters in Settings.").padding(.horizontal, 16)
                 Spacer()
             } else {

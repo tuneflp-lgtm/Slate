@@ -20,6 +20,9 @@ final class AppModel {
     private(set) var sports: [Channel] = []
     private(set) var languages: [(name: String, count: Int)] = []
     private(set) var countries: [(name: String, count: Int)] = []
+    private(set) var groups: [(name: String, count: Int)] = []
+    /// Channels the filters leave out, by reason.
+    private(set) var hidden: [(reason: ChannelFilter.Reason, channels: [Channel])] = []
     @ObservationIgnored private var index: [String: Int] = [:]
     private(set) var loaded = false
 
@@ -48,7 +51,13 @@ final class AppModel {
 
     // Guide and tables
     @ObservationIgnored private var programmes: [Programme] = []
-    private(set) var onAir: [String: String] = [:]
+    private(set) var schedule = Schedule()
+    /// Goes up when a new guide is in.
+    private(set) var guideStamp = 0
+    private(set) var guideLoading = false
+    private(set) var guideError = ""
+    /// Moves along with the games, so "on now" stays right.
+    private(set) var clock = Date()
     private(set) var tables: [String: [TableGroup]] = [:]
     private(set) var form: [String: [String: [Character]]] = [:]
     /// The finished games behind a soccer table, for home, away and form.
@@ -61,6 +70,10 @@ final class AppModel {
     // Screen
     var tab: Prefs.Tab
     var showSettings = false
+    /// The page with the networks found in a new playlist.
+    var showNetworks = false
+    var showGuide = false
+    var incoming: Incoming?
     var sheet: Game?
     var tablePick = ""
     var section = SportsView.Section.mine
@@ -123,7 +136,7 @@ final class AppModel {
             return (c, first ? Disk.read("guide.tsv").map(GuideFile.decode) : nil)
         }.value
         channels = r.0
-        if let g = r.1 { programmes = g }
+        if let g = r.1 { await use(g) }
         await refilter()
     }
 
@@ -134,23 +147,25 @@ final class AppModel {
         filterRun += 1
         let run = filterRun
         let all = channels, f = prefs.filter
-        let r = await Task.detached(priority: .userInitiated) { () -> ([Channel], [Channel], [String: Int], [(String, Int)], [(String, Int)], [String: [String]]) in
-            let ok = all.filter(f.allows)
-            var ix: [String: Int] = [:]
-            ix.reserveCapacity(ok.count)
-            for (i, c) in ok.enumerated() { ix[c.id] = i }
-            var l: [String: Int] = [:], n: [String: Int] = [:]
+        struct Out { var ok: [Channel] = [], sport: [Channel] = [], index: [String: Int] = [:], hidden: [ChannelFilter.Reason: [Channel]] = [:]
+            var l: [String: Int] = [:], n: [String: Int] = [:], g: [String: Int] = [:], networks: [String: [String]] = [:] }
+        let r = await Task.detached(priority: .userInitiated) { () -> Out in
+            var o = Out()
             for c in all {
-                if !c.language.isEmpty { l[c.language, default: 0] += 1 }
-                if !c.country.isEmpty { n[c.country, default: 0] += 1 }
+                if let why = f.hides(c) { o.hidden[why, default: []].append(c) } else { o.index[c.id] = o.ok.count; o.ok.append(c) }
+                if !c.language.isEmpty { o.l[c.language, default: 0] += 1 }
+                if !c.country.isEmpty { o.n[c.country, default: 0] += 1 }
+                if !c.group.isEmpty { o.g[c.group, default: 0] += 1 }
             }
-            func sort(_ d: [String: Int]) -> [(String, Int)] { d.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { ($0.key, $0.value) } }
-            return (ok, ok.filter(\.isSport), ix, sort(l), sort(n), SportNetwork.find(ok))
+            o.sport = o.ok.filter(\.isSport)
+            o.networks = SportNetwork.find(o.ok)
+            return o
         }.value
         guard run == filterRun else { return }
-        allowed = r.0; sports = r.1; index = r.2; networks = r.5
-        languages = r.3.map { (name: $0.0, count: $0.1) }; countries = r.4.map { (name: $0.0, count: $0.1) }
-        updateOnAir()
+        func sort(_ d: [String: Int]) -> [(name: String, count: Int)] { d.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { (name: $0.key, count: $0.value) } }
+        allowed = r.ok; sports = r.sport; index = r.index; networks = r.networks
+        languages = sort(r.l); countries = sort(r.n); groups = sort(r.g).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        hidden = ChannelFilter.Reason.allCases.compactMap { w in r.hidden[w].map { (reason: w, channels: $0) } }
         await relink()
     }
 
@@ -162,23 +177,19 @@ final class AppModel {
     func relink() async {
         linkRun += 1
         let run = linkRun
-        let c = allowed, g = latest, p = prefs.useGuide ? programmes : [], a = prefs.answers
+        let c = allowed, g = latest, p = prefs.useGuide ? programmes : []
         guard !g.isEmpty else { return }
-        let r = await Task.detached(priority: .userInitiated) { Matcher(games: g).link(channels: c, programmes: p, answers: a) }.value
+        let r = await Task.detached(priority: .userInitiated) { Matcher(games: g).link(channels: c, programmes: p) }.value
         guard run == linkRun else { return }
         if r != links { links = r }
         Disk.save("links.json", r)
-    }
-
-    func answer(_ u: Unclear, game: String?) {
-        prefs.answers[Matcher.answerKey(u.name)] = game ?? ""
     }
 
     /// Channels for a game, best first.
     func streams(_ g: Game) -> [Channel] {
         let cap = (Path.shared.onCellular ? prefs.cellQuality : prefs.wifiQuality).quality
         func rank(_ l: GameLink, _ c: Channel) -> [Int] {
-            let reason = l.reason == .answer ? 0 : l.reason.rawValue
+            let reason = l.reason.rawValue
             let tongue = c.language == prefs.commentary ? 0 : c.language.isEmpty ? 1 : 2
             let tooBig = c.quality > cap ? 1 : 0
             let ms = prefs.fastest ? (starts[c.id]?.ms ?? 3500) / 500 : 0
@@ -272,7 +283,8 @@ final class AppModel {
         history.removeAll { $0.at < now.addingTimeInterval(-180) }
         apply()
         Disk.save("games.json", out)
-        if Set(out.map(\.id)) != before || links.games.isEmpty { Task { await relink(); updateOnAir() } }
+        clock = Date()
+        if Set(out.map(\.id)) != before || links.games.isEmpty { Task { await relink() } }
         Reminders.plan(out, prefs)
     }
 
@@ -415,6 +427,15 @@ final class AppModel {
 
     // MARK: Networks
 
+    /// The networks that are ticked and have a channel.
+    var myNetworks: [(network: SportNetwork, channels: [Channel])] {
+        SportNetwork.all.filter { !prefs.networksOff.contains($0.id) }.map { ($0, channels($0)) }.filter { !$0.1.isEmpty }
+    }
+    /// Channels known to show a league, for a game that no channel names.
+    func usual(_ g: Game) -> [Channel] {
+        SportNetwork.all.filter { $0.leagues.contains(g.leagueID) && !prefs.networksOff.contains($0.id) }.compactMap { channels($0).first }
+    }
+
     func channels(_ n: SportNetwork) -> [Channel] {
         let picked = prefs.networks[n.id].flatMap(channel)
         let rest = (networks[n.id] ?? []).compactMap(channel).filter { $0.id != picked?.id }
@@ -426,24 +447,17 @@ final class AppModel {
 
     // MARK: Guide
 
-    private func updateOnAir() {
-        let p = programmes
-        guard !p.isEmpty else { return }
-        Task {
-            let d = await Task.detached(priority: .utility) { () -> [String: String] in
-                let now = Date()
-                var d: [String: String] = [:]
-                for x in p where x.start <= now && x.end > now { d[x.channel] = x.title }
-                return d
-            }.value
-            if d != onAir { onAir = d }
-        }
+    private func use(_ all: [Programme]) async {
+        programmes = all
+        schedule = await Task.detached(priority: .userInitiated) { Schedule(all) }.value
+        clock = Date()
+        guideStamp += 1
     }
 
-    /// What the channel is showing: a linked game, or the TV guide.
-    func now(_ c: Channel) -> String {
-        c.guideID.isEmpty ? c.group : (onAir[Words.fold(c.guideID)] ?? c.group)
-    }
+    /// What the channel is showing, from the TV guide.
+    func now(_ c: Channel) -> String { onNow(c)?.title ?? c.group }
+    func onNow(_ c: Channel) -> Programme? { schedule.now(c, at: max(clock, Date())) }
+    func next(_ c: Channel) -> Programme? { schedule.next(c, at: max(clock, Date())) }
 
     // MARK: Sync
 
@@ -479,39 +493,47 @@ final class AppModel {
         return good
     }
 
-    private func change(_ id: String, _ f: (inout Playlist) -> Void) {
+    func change(_ id: String, _ f: (inout Playlist) -> Void) {
         if let i = playlists.firstIndex(where: { $0.id == id }) { f(&playlists[i]) }
     }
 
-    private func syncGuide() async {
+    func syncGuide() async {
+        guard !guideLoading else { return }
+        guideLoading = true
+        defer { guideLoading = false }
         let now = Date()
-        let near = now.addingTimeInterval(8 * 3600), far = now.addingTimeInterval(TimeInterval(prefs.guideDays) * 86400)
-        // The full guide is only kept for sport channels. The others only need "on now".
-        var keep: [String: Date] = [:]
-        for c in allowed where !c.guideID.isEmpty { keep[Words.fold(c.guideID)] = near }
-        for c in sports where !c.guideID.isEmpty { keep[Words.fold(c.guideID)] = far }
-        guard !keep.isEmpty else { return }
+        let near = now.addingTimeInterval(14 * 3600), far = now.addingTimeInterval(TimeInterval(prefs.guideDays) * 86400)
+        // The full guide is only kept for sport channels. The others only need the coming hours.
+        let c = allowed
+        let sport = Set(sports.map(\.id)).union(networks.values.flatMap { $0 })
+        guard !c.isEmpty else { return }
+        let want = await Task.detached(priority: .utility) { GuideParser.wanted(c) { sport.contains($0.id) ? far : near } }.value
+        var keep = want.keep
         var all: [Programme] = []
         var ok = false
+        var seen = Set<String>()
+        guideError = ""
         for p in playlists where p.on {
-            let link = Secrets.get(p.id + ".guide")
-            if link.isEmpty { continue }
-            syncStep = "Loading the TV guide"
-            let k = keep
-            if let g = try? await Task.detached(priority: .utility, operation: { try await Net.guide(link, keep: k, from: now.addingTimeInterval(-6 * 3600)) }).value {
-                all += g; ok = true
+            // The user's own link goes first, and the playlist's guide fills the gaps.
+            for link in [p.guide, Secrets.get(p.id + ".guide")] where !link.isEmpty && !keep.isEmpty && seen.insert(link).inserted {
+                syncStep = "Loading the TV guide"
+                let k = keep, n = want.names
+                do {
+                    let g = try await Task.detached(priority: .utility) { try await Net.guide(link, keep: k, names: n, from: now.addingTimeInterval(-6 * 3600)) }.value
+                    for x in Set(g.map(\.channel)) { keep[x] = nil }
+                    all += g; ok = true
+                } catch { guideError = "The TV guide for \(p.name) did not load. \(Net.plain(error))" }
             }
         }
         guard ok else { return }
-        programmes = all
+        await use(all)
         await Task.detached { [all] in Disk.write("guide.tsv", GuideFile.encode(all)) }.value
-        updateOnAir()
         await relink()
     }
 
-    func clearGuide() { programmes = []; onAir = [:]; Disk.delete("guide.tsv"); Task { await relink() } }
+    func clearGuide() { Task { await use([]); Disk.delete("guide.tsv"); await relink() } }
 
-    func save(_ p: Playlist, secret: String) async -> String? {
+    func save(_ p: Playlist, secret: String, guide: String) async -> String? {
         var p = p
         p.error = ""
         if p.name.isEmpty { p.name = playlists.isEmpty ? "Main" : "Playlist \(playlists.count + 1)" }
@@ -527,16 +549,20 @@ final class AppModel {
             p.secret = old
             return Net.plain(error)
         }
+        p.guide = guide
+        let new = !playlists.contains { $0.id == p.id }
         if let i = playlists.firstIndex(where: { $0.id == p.id }) { playlists[i] = p } else { playlists.append(p) }
         seed()
         await readChannels()
+        if new { showNetworks = true }
         if prefs.useGuide { Task { await syncGuide() } }
         return nil
     }
 
     func delete(_ p: Playlist) {
         playlists.removeAll { $0.id == p.id }
-        Secrets.set(p.id, ""); Secrets.set(p.id + ".guide", "")
+        Secrets.set(p.id, ""); Secrets.set(p.id + ".guide", ""); p.guide = ""
+        Disk.delete(p.fileName)
         Disk.delete("channels-\(p.id).tsv")
         Task { await readChannels() }
     }
@@ -613,7 +639,7 @@ final class AppModel {
     private func prefsChanged(_ old: Prefs) {
         Disk.save("prefs.json", prefs)
         if prefs.filter != old.filter { Task { await refilter() } }
-        else if prefs.answers != old.answers || prefs.useGuide != old.useGuide { Task { await relink() } }
+        else if prefs.useGuide != old.useGuide { Task { await relink() } }
         // A newly picked sport brings its main leagues.
         let new = League.starters(prefs.sports.filter { !old.sports.contains($0) }).filter { !follows($0) }
         if prefs.seeded && old.seeded && !new.isEmpty { prefs.following += new.map(Follow.init) }
@@ -663,6 +689,17 @@ enum Demo {
         var p = Playlist(id: "demo", name: "Demo", kind: .m3u)
         p.count = r.channels.count; p.synced = Date()
         Disk.save("playlists.json", [p])
+        let shows = ["Live: Premier League", "SportsCenter", "Match of the day", "NBA Today", "Classic games", "Studio show", "Live: Tennis"]
+        let first = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 3600).rounded(.down) * 3600)
+        var guide: [Programme] = []
+        for (i, c) in r.channels.enumerated() where i % 5 != 4 {
+            var t = first.addingTimeInterval(TimeInterval(-1800 * (i % 3))), k = i
+            while t < first.addingTimeInterval(2 * 86400) {
+                let e = t.addingTimeInterval(TimeInterval(1800 * (1 + k % 4)))
+                guide.append(Programme(channel: c.guideKey, start: t, end: e, title: shows[k % shows.count])); t = e; k += 1
+            }
+        }
+        Disk.write("guide.tsv", GuideFile.encode(guide))
     }
     static func wants(_ s: String) -> Bool { env["SLATE_SHOW"] == s }
     @MainActor static func show(_ app: AppModel) async {
@@ -673,7 +710,12 @@ enum Demo {
         if ["Tables form", "Tables NBA"].contains(what) { app.tab = .tables; if what == "Tables NBA" { app.tablePick = "basketball/nba" } }
         if what == "Pick teams" { app.section = .following }
         if let t = Prefs.Tab(rawValue: what) { app.tab = t }
-        if what == "Settings" { app.showSettings = true }
+        if ["Settings", "Filters", "Export"].contains(what) { app.showSettings = true }
+        if what == "Guide" { app.tab = .channels; app.showGuide = true }
+        if what == "Found networks" { app.showNetworks = true }
+        if what == "Import" {
+            app.incoming = Incoming(name: "My links.txt", kind: ImportFile.read(Data("Main: http://example.com:8080/get.php?username=me&password=x\nhttps://example.org/list.m3u".utf8)), data: Data())
+        }
         try? await Task.sleep(for: .seconds(2))
         let g = app.games.first { app.hasStream($0) }
         if what == "Sheet" { app.sheet = g }

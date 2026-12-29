@@ -98,6 +98,12 @@ enum Net {
     }
 
     static func load(_ p: Playlist) async throws -> Loaded {
+        if p.isFile {
+            guard let d = Disk.read(p.fileName) else { throw Trouble("The saved playlist file is gone. Import it again.") }
+            let r = M3U.parse(d, playlist: p.id)
+            if r.channels.isEmpty { throw Trouble("No live channels were found in that file.") }
+            return Loaded(channels: r.channels, guide: r.guideURL)
+        }
         if let x = p.login {
             do { return try await xtream(x, p) } catch {
                 // Some servers only offer the M3U file.
@@ -123,10 +129,10 @@ enum Net {
         return Loaded(channels: ch, guide: x.guideURL?.absoluteString ?? "", connections: a.maxConnections, expires: a.expires)
     }
 
-    static func guide(_ link: String, keep: [String: Date], from: Date) async throws -> [Programme] {
+    static func guide(_ link: String, keep: [String: Date], names: [String: [(key: String, country: String)]], from: Date) async throws -> [Programme] {
         let f = try await file(URL(string: link))
         defer { try? FileManager.default.removeItem(at: f) }
         guard let s = InputStream(url: f) else { return [] }
-        return GuideParser(channels: keep, from: from).parse(s)
+        return GuideParser(channels: keep, names: names, from: from).parse(s)
     }
 }

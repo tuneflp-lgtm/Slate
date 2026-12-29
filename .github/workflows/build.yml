@@ -58,7 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "build-${{ github.run_number }}" Slate.ipa --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "Slate 0.4 (${{ github.run_number }})" --notes "Unsigned app file. Sideload it with SideStore, AltStore or Sideloadly. Needs iOS 17 or later."
+            --title "Slate 0.5 (${{ github.run_number }})" --notes "Unsigned app file. Sideload it with SideStore, AltStore or Sideloadly. Needs iOS 17 or later."
       - run: python3 scripts/demo.py > demo.m3u && head -5 demo.m3u
       - name: Open the app in a simulator
         continue-on-error: true
@@ -71,7 +71,7 @@ jobs:
           xcrun simctl install "$DEV" simulator/Build/Products/Debug-iphonesimulator/Slate.app
           mkdir shots
           xcrun simctl launch "$DEV" app.slate.sports; sleep 8; xcrun simctl io "$DEV" screenshot shots/Setup.png
-          for s in "My Sports" "All Events" Following Networks "Edit list" "Pick teams" Sheet Play Mini Tables "Tables form" "Tables NBA" Channels Settings; do
+          for s in "My Sports" "All Events" Following Networks "Edit list" "Pick teams" Sheet Play Mini Tables "Tables form" "Tables NBA" Channels Guide "Found networks" Import Settings Filters Export; do
             SIMCTL_CHILD_SLATE_DEMO="$PWD/demo.m3u" SIMCTL_CHILD_SLATE_SHOW="$s" xcrun simctl launch --terminate-running-process "$DEV" app.slate.sports
             sleep $([ "$s" = "Tables form" ] && echo 40 || echo 16); xcrun simctl io "$DEV" screenshot "shots/$s.png"
             xcrun simctl spawn "$DEV" launchctl list | grep -q app.slate.sports || echo "::error::The app closed on $s"

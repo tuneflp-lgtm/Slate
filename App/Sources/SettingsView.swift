@@ -4,7 +4,7 @@ import SlateCore
 
 enum Folder: String, CaseIterable, Identifiable {
     case playlists = "Playlists", filters = "Channel filters", storage = "Sync and storage", playback = "Playback", linking = "Game linking",
-         scores = "Scores and spoilers", remind = "Reminders", look = "Look", privacy = "Privacy and backup"
+         scores = "Scores and spoilers", remind = "Reminders", look = "Look", transfer = "Export and import", privacy = "Privacy"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -16,6 +16,7 @@ enum Folder: String, CaseIterable, Identifiable {
         case .scores: return "eye.slash"
         case .remind: return "bell"
         case .look: return "circle.lefthalf.filled"
+        case .transfer: return "square.and.arrow.up"
         case .privacy: return "lock"
         }
     }
@@ -35,7 +36,8 @@ struct SettingsView: View {
         case .scores: return "Hide or delay scores"
         case .remind: return "Alerts before the start"
         case .look: return "Start screen, sports and card style"
-        case .privacy: return "Face ID, adult channels, backup"
+        case .transfer: return "Playlists, logins and settings in one file"
+        case .privacy: return "Face ID, adult channels"
         }
     }
 
@@ -64,8 +66,14 @@ struct SettingsView: View {
             .page("Settings")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.font(.body(17, .semibold)) } }
             .navigationDestination(for: Folder.self) { FolderView(folder: $0) }
+            .navigationDestination(for: HiddenPage.Pick.self) { HiddenPage(pick: $0) }
+            #if targetEnvironment(simulator)
+            .navigationDestination(isPresented: .constant(Demo.wants("Filters"))) { FolderView(folder: .filters) }
+            .navigationDestination(isPresented: .constant(Demo.wants("Export"))) { FolderView(folder: .transfer) }
+            #endif
         }
         .preferredColorScheme(.dark).tint(.accent)
+        .sheet(isPresented: Binding(get: { app.showNetworks }, set: { app.showNetworks = $0 })) { NetworkPicker() }
     }
 }
 
@@ -152,6 +160,7 @@ struct FolderView: View {
                 case .playlists: PlaylistsPage()
                 case .filters: FiltersPage()
                 case .storage: StoragePage()
+                case .transfer: TransferPage()
                 default: SimplePage(folder: folder)
                 }
             }
@@ -168,7 +177,7 @@ private struct PlaylistsPage: View {
             ForEach(app.playlists) { p in
                 HStack(spacing: 12) {
                     NavigationLink { EditPlaylist(playlist: p, new: false) } label: {
-                        RowText(title: p.name, detail: (p.kind == .xtream ? "Xtream login, " : "M3U link, ") + (p.count > 0 ? "\(p.count.formatted()) channels" : "not synced yet")
+                        RowText(title: p.name, detail: (p.kind == .xtream ? "Xtream login, " : p.isFile ? "M3U file, " : "M3U link, ") + (p.count > 0 ? "\(p.count.formatted()) channels" : "not synced yet")
                                 + (p.error.isEmpty ? "" : "\n\(p.error)") + (p.expires.map { "\nAccount runs until \($0.formatted(date: .abbreviated, time: .omitted))" } ?? ""))
                         Text("Edit").font(.body(14, .semibold)).foregroundStyle(Color.accent)
                     }.buttonStyle(.press)
@@ -180,6 +189,7 @@ private struct PlaylistsPage: View {
         NavigationLink { EditPlaylist(playlist: Playlist(), new: true) } label: {
             Text("Add a playlist").font(.body(17, .semibold)).foregroundStyle(Color.onAccent).frame(maxWidth: .infinity).frame(height: 52).background(Color.accent, in: Capsule())
         }.buttonStyle(.press)
+        ImportButton { Text("Import from a file").font(.body(17, .semibold)).foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 52).background(Color.chip, in: Capsule()) }
     }
 }
 
@@ -230,9 +240,57 @@ private struct FiltersPage: View {
         } else {
             Note("Your channels carry no language or country in their names, so there is nothing to filter.")
         }
-        Block(note: "Pick nothing to use everything. Once you pick, a channel has to match both a language and a country.") {
-            Switch("Keep channels with no label", "Event channels often have no language or country in their name", $app.prefs.filter.keepUnlabelled)
+        Block(note: "Pick nothing to use everything. Once you pick, a channel has to match every filter. One that names no language or country is left out, unless it is one of the \(SportNetwork.all.count) sports channels Slate knows.") {
+            NavigationLink(value: HiddenPage.Pick.groups) { row("Playlist groups", app.prefs.filter.hiddenGroups.isEmpty ? "All on" : "\(app.prefs.filter.hiddenGroups.count) switched off") }
+            ForEach(app.hidden, id: \.reason) { h in
+                NavigationLink(value: HiddenPage.Pick.why(h.reason)) { row(h.reason.rawValue, "\(h.channels.count.formatted()) left out") }
+            }
         }
+        .onAppear { if start == nil { start = app.prefs.filter } }
+        .onDisappear {
+            // Channels that came back need their guide too.
+            if let s = start, s != app.prefs.filter, app.prefs.useGuide { start = app.prefs.filter; Task { await app.syncGuide() } }
+        }
+    }
+    @State private var start: ChannelFilter?
+    private func row(_ t: String, _ d: String) -> some View {
+        HStack {
+            RowText(title: t, detail: d)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
+        }.padding(.vertical, 11).frame(minHeight: 56).contentShape(Rectangle())
+    }
+}
+
+/// The channels a filter leaves out, or the playlist groups with a switch each.
+struct HiddenPage: View {
+    enum Pick: Hashable { case groups, why(ChannelFilter.Reason) }
+    @Environment(AppModel.self) private var app
+    let pick: Pick
+    @State private var query = ""
+
+    private var title: String { if case .why(let r) = pick { return r.rawValue } else { return "Playlist groups" } }
+    var body: some View {
+        let q = Words.fold(query)
+        VStack(spacing: 0) {
+            TextField("", text: $query, prompt: Text("Search").foregroundStyle(Color.soft)).font(.body(16, .medium)).foregroundStyle(Color.ink).autocorrectionDisabled()
+                .padding(.horizontal, 14).frame(height: 48).background(Color.chip, in: RoundedRectangle(cornerRadius: 12)).padding(16)
+            List {
+                if case .why(let r) = pick {
+                    ForEach((app.hidden.first { $0.reason == r }?.channels ?? []).filter { q.isEmpty || Words.fold($0.name).contains(q) }) { c in
+                        RowText(title: c.name, detail: c.group).listRowBackground(Color.ground).listRowSeparatorTint(Color.rule)
+                    }
+                } else {
+                    ForEach(app.groups.filter { q.isEmpty || Words.fold($0.name).contains(q) }, id: \.name) { g in
+                        Toggle(isOn: Binding(get: { !app.prefs.filter.hiddenGroups.contains(g.name) }, set: { on in
+                            if on { app.prefs.filter.hiddenGroups.remove(g.name) } else { app.prefs.filter.hiddenGroups.insert(g.name) }
+                        })) { RowText(title: g.name, detail: "\(g.count.formatted()) channels") }
+                        .tint(.switchOn).listRowBackground(Color.ground).listRowSeparatorTint(Color.rule)
+                    }
+                }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.immediately)
+        }
+        .page(title)
     }
 }
 
@@ -288,10 +346,6 @@ private struct StoragePage: View {
 private struct SimplePage: View {
     @Environment(AppModel.self) private var app
     let folder: Folder
-    @State private var fix = false
-    @State private var export = false
-    @State private var restore = false
-    @State private var message = ""
 
     var body: some View {
         @Bindable var app = app
@@ -315,10 +369,7 @@ private struct SimplePage: View {
             Block(note: "Automatic linking plays the best channel when you tap the play button. Turn it off to always choose the channel yourself.") {
                 Switch("Link clear matches for me", "Uses team names and start times", $app.prefs.autoLink)
                 Switch("Check the TV guide too", "Helps when the channel name has no teams", $app.prefs.useGuide)
-                Act("Unclear channels", app.links.unclear.isEmpty ? "None right now" : "\(app.links.unclear.count) need your answer", "Review") { if !app.links.unclear.isEmpty { fix = true } }
-                Act("Answers you gave", app.prefs.answers.isEmpty ? "None saved" : "\(app.prefs.answers.count) saved", "Forget") { app.prefs.answers = [:] }
             }
-            .sheet(isPresented: $fix) { FixMatch() }
         case .scores:
             Block(note: "Streams usually run behind the live score, so a delay keeps the two together.") {
                 Switch("Hide all scores", "Until you ask to see them", $app.prefs.hideScores)
@@ -340,29 +391,10 @@ private struct SimplePage: View {
                 Switch("Team colors on cards", "Turn off for plain cards", $app.prefs.teamColors)
             }
         default:
-            Block(note: message) {
+            Block {
                 Switch("Face ID to open", "", $app.prefs.faceID)
                 Switch("Hide adult channels", "", $app.prefs.filter.hideAdult)
-                Act("Back up settings", "Teams, filters and answers, without playlists or passwords", "Save") { export = true }
-                Act("Restore settings", "From a file you saved before", "Open") { restore = true }
             }
-            .fileExporter(isPresented: $export, document: Backup(data: (try? JSONEncoder().encode(app.prefs)) ?? Data()), contentType: .json, defaultFilename: "Slate settings") { r in
-                if case .success = r { message = "Settings saved." }
-            }
-            .background(Color.clear.fileImporter(isPresented: $restore, allowedContentTypes: [.json]) { r in
-                guard case .success(let u) = r else { return }
-                let ok = u.startAccessingSecurityScopedResource()
-                defer { if ok { u.stopAccessingSecurityScopedResource() } }
-                if let p = (try? Data(contentsOf: u)).flatMap(Prefs.read) { app.prefs = p; message = "Settings restored." } else { message = "That file is not a Slate backup." }
-            })
         }
     }
-}
-
-struct Backup: FileDocument {
-    static let readableContentTypes = [UTType.json]
-    var data: Data
-    init(data: Data) { self.data = data }
-    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }

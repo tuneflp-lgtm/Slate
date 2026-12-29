@@ -104,6 +104,14 @@ struct Root: View {
         .animation(.spring(response: 0.36, dampingFraction: 0.9), value: app.player.open)
         .sheet(item: $app.sheet) { g in MatchSheet(id: g.id, first: g) }
         .fullScreenCover(isPresented: $app.showSettings) { SettingsView() }
+        // While Settings is open, it shows this page itself.
+        .background(Color.clear.sheet(isPresented: Binding(get: { app.showNetworks && !app.showSettings && !app.playlists.isEmpty }, set: { if !$0 { app.showNetworks = false } })) { NetworkPicker() })
+        .background(Color.clear.sheet(item: $app.incoming) { ImportSheet(file: $0) })
+        .onOpenURL { u in
+            guard u.isFileURL, let f = Incoming(u) else { return }
+            app.showSettings = false; app.sheet = nil; app.showNetworks = false
+            app.incoming = f
+        }
     }
 }
 
