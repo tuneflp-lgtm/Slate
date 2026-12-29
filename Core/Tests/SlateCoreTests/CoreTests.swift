@@ -197,6 +197,36 @@ final class MatcherTests: XCTestCase {
 }
 
 final class LookTests: XCTestCase {
+    func testCastMessage() throws {
+        let a = CastMessage(source: "slate", target: "receiver-0", space: "urn:x", text: String(repeating: "é{}", count: 100)), b = CastMessage(source: "x", target: "*", space: "y", text: "{}")
+        XCTAssertEqual([UInt8](b.packed), [0, 0, 0, 17, 8, 0, 18, 1, 120, 26, 1, 42, 34, 1, 121, 40, 0, 50, 2, 123, 125])
+        var d = a.packed + b.packed.dropLast(3)
+        XCTAssertEqual(try CastMessage.next(&d), a)
+        XCTAssertNil(try CastMessage.next(&d))
+        d.append(b.packed.suffix(3))
+        XCTAssertEqual(try CastMessage.next(&d), b)
+        XCTAssertTrue(d.isEmpty)
+        var bad = Data([0, 0, 0, 3, 18, 200, 1])
+        XCTAssertThrowsError(try CastMessage.next(&bad))
+        var huge = Data([255, 0, 0, 0])
+        XCTAssertThrowsError(try CastMessage.next(&huge))
+    }
+
+    func testRewrite() {
+        let t = "#EXTM3U\r\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.key\",IV=0x1\n#EXTINF:6,\nseg/1.ts?a=b\n/abs/2.ts\nhttp://o.test/3.ts\n"
+        XCTAssertEqual(HLS.rewrite(t, base: URL(string: "http://h.test/live/x/i.m3u8")!) { "P(\($0.absoluteString))" },
+                       "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"P(http://h.test/live/x/k.key)\",IV=0x1\n#EXTINF:6,\nP(http://h.test/live/x/seg/1.ts?a=b)\nP(http://h.test/abs/2.ts)\nP(http://o.test/3.ts)\n")
+    }
+
+    func testWomensLeagues() {
+        XCTAssertEqual(League.starters([.wnba, .nwsl]).map(\.name), ["NWSL", "WNBA"].sorted { a, _ in a == "WNBA" })
+        XCTAssertFalse(League.starters([.nba]).contains { $0.name == "WNBA" })
+        var g = Game(id: "w", sport: .wnba, league: "WNBA", start: Date(), state: .live, a: Team(id: "a", name: "Las Vegas Aces", short: "Aces"), b: Team(id: "b", name: "New York Liberty", short: "Liberty"))
+        g.leagueID = "59"
+        let l = Matcher(games: [g]).link(channels: [Channel(id: "c", playlist: "p", name: "US| EVENT 3: Aces v Liberty", group: "")])
+        XCTAssertEqual(l.games["w"]?.count, 1)
+    }
+
     func testCardColors() {
         XCTAssertEqual(CardColor.pick("C8102E", "FFFFFF"), CardColor.pick("c8102e", ""))
         XCTAssertEqual(CardColor.pick("000000", "C8102E"), CardColor.pick("C8102E", ""))
@@ -220,7 +250,7 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(g[0].kind, .soccer)
         XCTAssertTrue(g[0].matches(["premier"]))
         XCTAssertEqual(League.starters([.soccer, .nba]).first?.tag, "EPL")
-        XCTAssertGreaterThan(TableLeague.more.count, 20)
+        XCTAssertEqual(TableLeague.more.count, 20)
     }
 
     func testSchedule() throws {

@@ -28,7 +28,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.slate.sports
-        MARKETING_VERSION: "0.2"
+        MARKETING_VERSION: "0.3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
@@ -54,7 +54,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [slate.refresh]
         UIAppFonts: [InstrumentSans-Medium.ttf, InstrumentSans-SemiBold.ttf, InstrumentSans-Bold.ttf]
         NSFaceIDUsageDescription: Unlocks Slate.
-        NSLocalNetworkUsageDescription: Used to play playlists from a server on your own network.
+        NSLocalNetworkUsageDescription: Finds TVs with Chromecast on your Wi-Fi, and plays from servers on your own network.
+        NSBonjourServices: [_googlecast._tcp]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         ITSAppUsesNonExemptEncryption: false

@@ -19,7 +19,8 @@ public enum ESPN {
         Feed(sport: .college, path: "football/college-football", extra: "&groups=80&limit=200"),
         Feed(sport: .college, path: "basketball/mens-college-basketball", extra: "&groups=50&limit=300"),
         Feed(sport: .college, path: "basketball/womens-college-basketball", extra: "&groups=50&limit=300"),
-        Feed(sport: .nba, path: "basketball/wnba", extra: ""),
+        Feed(sport: .wnba, path: "basketball/wnba", extra: ""),
+        Feed(sport: .nwsl, path: "soccer/usa.nwsl", extra: "&limit=100"),
         Feed(sport: .ufc, path: "mma/ufc", extra: ""),
         Feed(sport: .f1, path: "racing/f1", extra: ""),
         Feed(sport: .tennis, path: "tennis/atp", extra: ""),
@@ -52,6 +53,8 @@ public enum ESPN {
     }
 
     public static func games(_ data: Data, sport: Sport) -> [Game]? {
+        // The league is women's soccer, so its games are read as soccer.
+        let sport = sport == .nwsl ? .soccer : sport
         guard let j = J(data: data), j["events"].v is [Any] else { return nil }
         let league = j["leagues"][0]
         return j["events"].array.compactMap { game($0, sport: sport, league: league) }
@@ -170,19 +173,21 @@ public struct TableLeague: Hashable, Sendable, Identifiable {
         .init(name: "Ligue 1", path: "soccer/fra.1", sport: .soccer),
         .init(name: "MLS", path: "soccer/usa.1", sport: .soccer),
         .init(name: "NBA", path: "basketball/nba", sport: .nba),
+        .init(name: "WNBA", path: "basketball/wnba", sport: .wnba),
+        .init(name: "NWSL", path: "soccer/usa.nwsl", sport: .nwsl),
         .init(name: "NHL", path: "hockey/nhl", sport: .nhl),
         .init(name: "NFL", path: "football/nfl", sport: .nfl),
         .init(name: "MLB", path: "baseball/mlb", sport: .mlb),
     ]
     /// Leagues with a table that are not on the main list.
-    public static let more: [TableLeague] = ["3914", "3915", "3916", "776", "20296", "725", "715", "735", "3946", "3901", "21231", "760", "630", "745", "3921", "3927", "3931", "3906", "750", "8097", "8301", "59"]
+    public static let more: [TableLeague] = ["3914", "3915", "3916", "776", "20296", "725", "715", "735", "3946", "3901", "21231", "760", "630", "745", "3921", "3927", "3931", "3906", "750", "8097"]
         .compactMap(League.of).map { TableLeague(name: $0.name, path: $0.path, sport: $0.sport) }
     /// The table a game belongs to.
     public static func of(_ g: Game) -> TableLeague? { of(g.info) }
     public static func of(_ l: League) -> TableLeague? { all.first { $0.path == l.path } ?? more.first { $0.path == l.path } }
     public var columns: [String] {
         switch sport {
-        case .soccer: return ["P", "GD", "Pts"]
+        case .soccer, .nwsl: return ["P", "GD", "Pts"]
         case .nhl: return ["W", "L", "Pts"]
         default: return ["W", "L", "Pct"]
         }
@@ -226,7 +231,7 @@ extension ESPN {
             for x in e["stats"].array { s[x["name"].string] = x["displayValue"].string }
             let cells: [String]
             switch league.sport {
-            case .soccer: cells = [s["gamesPlayed"], s["pointDifferential"], s["points"]].map { $0 ?? "–" }
+            case .soccer, .nwsl: cells = [s["gamesPlayed"], s["pointDifferential"], s["points"]].map { $0 ?? "–" }
             case .nhl: cells = [s["wins"], s["losses"], s["points"]].map { $0 ?? "–" }
             default: cells = [s["wins"], s["losses"], s["winPercent"]].map { $0 ?? "–" }
             }

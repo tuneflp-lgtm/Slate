@@ -93,7 +93,7 @@ public struct League: Codable, Hashable, Sendable, Identifiable {
         League("19834", "soccer/club.friendly", "Club Friendlies", "Friendly", .soccer, ""),
         League("5501", "soccer/fifa.cwc", "Club World Cup", "Club World Cup", .soccer, "https://a.espncdn.com/i/leaguelogos/soccer/500-dark/1932.png"),
         League("8097", "soccer/eng.w.1", "Women's Super League", "WSL", .soccer, "https://a.espncdn.com/i/leaguelogos/soccer/500-dark/2314.png"),
-        League("8301", "soccer/usa.nwsl", "NWSL", "NWSL", .soccer, "https://a.espncdn.com/i/leaguelogos/soccer/500-dark/2323.png"),
+        League("8301", "soccer/usa.nwsl", "NWSL", "NWSL", .nwsl, "https://a.espncdn.com/i/leaguelogos/soccer/500-dark/2323.png"),
         League("19483", "soccer/uefa.wchampions", "Women's Champions League", "UWCL", .soccer, "https://a.espncdn.com/i/leaguelogos/soccer/500-dark/2408.png"),
         League("795", "soccer/fifa.wwc", "Women's World Cup", "WWC", .soccer, "https://a.espncdn.com/i/leaguelogos/soccer/500-dark/60.png"),
         League("750", "soccer/jpn.1", "J1 League", "J1", .soccer, "https://a.espncdn.com/i/leaguelogos/soccer/500-dark/2199.png"),
@@ -107,7 +107,7 @@ public struct League: Codable, Hashable, Sendable, Identifiable {
         League("23", "football/college-football", "College Football", "NCAAF", .college, "https://a.espncdn.com/redesign/assets/img/icons/NCAASports_Football.png"),
         League("41", "basketball/mens-college-basketball", "Men's College Basketball", "NCAAM", .college, "https://a.espncdn.com/redesign/assets/img/icons/NCAASports_MensBasketball.png"),
         League("54", "basketball/womens-college-basketball", "Women's College Basketball", "NCAAW", .college, "https://a.espncdn.com/redesign/assets/img/icons/NCAASports_WomensBasketball.png"),
-        League("59", "basketball/wnba", "WNBA", "WNBA", .nba, "https://a.espncdn.com/i/teamlogos/leagues/500-dark/wnba.png"),
+        League("59", "basketball/wnba", "WNBA", "WNBA", .wnba, "https://a.espncdn.com/i/teamlogos/leagues/500-dark/wnba.png"),
         League("3321", "mma/ufc", "UFC", "UFC", .ufc, "https://a.espncdn.com/i/teamlogos/leagues/500/ufc.png"),
         League("2030", "racing/f1", "Formula 1", "F1", .f1, "https://a.espncdn.com/combiner/i?img=/i/teamlogos/leagues/500/f1.png"),
         League("851", "tennis/atp", "ATP Tennis", "ATP", .tennis, "https://a.espncdn.com/combiner/i?img=/redesign/assets/img/icons/ESPN-icon-tennis.png"),
@@ -136,9 +136,9 @@ extension Game {
     public var kind: Kind {
         if let l = League.of(leagueID) { return l.kind }
         switch sport {
-        case .soccer: return .soccer
+        case .soccer, .nwsl: return .soccer
         case .nfl: return .football
-        case .nba, .college: return .basketball
+        case .nba, .wnba, .college: return .basketball
         case .nhl: return .hockey
         case .mlb: return .baseball
         case .ufc: return .fighting

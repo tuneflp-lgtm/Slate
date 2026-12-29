@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Sport: String, Codable, CaseIterable, Sendable, Identifiable {
-    case soccer = "Soccer", nba = "NBA", nhl = "NHL", nfl = "NFL", mlb = "MLB", college = "College",
+    case soccer = "Soccer", nba = "NBA", wnba = "WNBA", nwsl = "NWSL", nhl = "NHL", nfl = "NFL", mlb = "MLB", college = "College",
          ufc = "UFC", f1 = "F1", tennis = "Tennis"
     public var id: String { rawValue }
 }

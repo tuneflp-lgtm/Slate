@@ -248,7 +248,7 @@ private struct MySports: View {
 
     var body: some View {
         let pool = app.pool
-        let rows = app.prefs.following.map { ($0, Array(app.games(for: $0, in: pool).prefix(12))) }
+        let rows = app.prefs.sections.flatMap(\.items).map { ($0, Array(app.games(for: $0, in: pool).prefix(12))) }
         let main = Self.mix(rows.map(\.1), app)
         let hero = Self.hero(main, app)
         LazyVStack(alignment: .leading, spacing: 16) {
@@ -329,7 +329,7 @@ private struct Strip: View {
         HStack(spacing: 11) {
             FollowBadge(follow: follow, size: 34)
             VStack(alignment: .leading, spacing: 2) {
-                Text(follow.team?.short ?? follow.league?.name ?? follow.id).font(.head(20)).foregroundStyle(Color.ink).lineLimit(1)
+                Text(follow.title).font(.head(20)).foregroundStyle(Color.ink).lineLimit(1)
                 Text(detail).font(.body(14, .semibold)).foregroundStyle(Color(hex: 0xC9CCD1)).lineLimit(1).minimumScaleFactor(0.75)
             }
             Spacer(minLength: 4)
@@ -391,6 +391,12 @@ private struct AllEvents: View {
     @State private var page: League?
 
     private static let offsets = Array(-1...6)
+    private static let kinds = ["All"] + Kind.allCases.flatMap { $0 == .soccer ? [$0.rawValue, "NWSL"] : $0 == .basketball ? [$0.rawValue, "WNBA"] : [$0.rawValue] }
+    /// The list holds the leagues the user follows. Searching or having none looks at everything.
+    private func listed(_ l: League) -> Bool {
+        if app.prefs.hiddenLeagues.contains(l.id) { return false }
+        return app.follows(l) || app.prefs.otherLeagues || app.prefs.leagues.isEmpty || kind == l.name
+    }
     private func date(_ i: Int) -> Date { Calendar.current.date(byAdding: .day, value: i, to: Date())! }
     private func label(_ i: Int) -> String {
         switch i {
@@ -406,11 +412,11 @@ private struct AllEvents: View {
     var body: some View {
         let all = app.day(date(day))
         let words = Words.words(query)
-        let list = (all ?? []).filter { (kind == "All" || $0.kind.rawValue == kind) && (words.isEmpty || $0.matches(words)) }
+        let list = (all ?? []).filter { (kind == "All" || $0.kind.rawValue == kind || $0.info.name == kind) && (!words.isEmpty || app.follows($0) || listed($0.info)) && (words.isEmpty || $0.matches(words)) }
         let blocks = Self.blocks(list, app)
-        let shown = blocks.filter { !app.prefs.hiddenLeagues.contains($0.league.id) }
+        let shown = blocks
         LazyVStack(alignment: .leading, spacing: 14) {
-            Chips(items: ["All"] + Kind.allCases.map(\.rawValue), label: { k in Kind(rawValue: k).map { "\($0.emoji) \(k)" } ?? k }, pick: $kind)
+            Chips(items: Self.kinds, label: { k in k == "WNBA" ? "🏀 WNBA" : k == "NWSL" ? "⚽️ NWSL" : Kind(rawValue: k).map { "\($0.emoji) \(k)" } ?? k }, pick: $kind)
             Chips(items: Self.offsets, label: label, pick: $day)
             let hero = Self.hero(list, app)
             if !hero.isEmpty && words.isEmpty { Hero(games: hero).id("\(kind)\(day)") }
@@ -425,7 +431,7 @@ private struct AllEvents: View {
             }
             .font(.body(16, .semibold)).foregroundStyle(Color.ink).buttonStyle(.press).padding(.horizontal, 16)
             if all == nil { ProgressView().tint(.white).frame(maxWidth: .infinity).padding(30) }
-            else if shown.isEmpty { Note(words.isEmpty ? "No events here on this day." : "No game found for “\(query)”.").padding(.horizontal, 16) }
+            else if shown.isEmpty { Note(words.isEmpty ? "No games in your leagues on this day. Tap Edit list to see other leagues." : "No game found for “\(query)”.").padding(.horizontal, 16) }
             ForEach(shown) { b in
                 let isOpen = open.contains(b.id) || !words.isEmpty
                 LeagueRow(league: b.league, count: b.games.count, live: b.games.filter { $0.state == .live }.count, open: isOpen) {
@@ -435,7 +441,10 @@ private struct AllEvents: View {
             }
         }
         .task(id: day) { await app.loadDay(date(day)) }
-        .sheet(isPresented: $edit) { EditLeagues(leagues: blocks.map(\.league)) }
+        .sheet(isPresented: $edit) { EditLeagues() }
+        #if targetEnvironment(simulator)
+        .onAppear { edit = Demo.wants("Edit list") }
+        #endif
         .sheet(item: $page) { l in LeaguePage(league: l, games: blocks.first { $0.id == l.id }?.games ?? []) }
     }
 
@@ -542,25 +551,48 @@ struct Star: View {
     }
 }
 
+/// The leagues the user follows, by sport, with a switch for each.
 private struct EditLeagues: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    let leagues: [League]
+    @State private var pick = false
+
     var body: some View {
+        @Bindable var app = app
+        let groups = app.prefs.sections.map { ($0.title, $0.items.compactMap(\.league)) }.filter { !$0.1.isEmpty }
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    Text("Turned off leagues stay out of All Events.").font(.body(15)).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-                    ForEach(leagues) { l in
-                        Toggle(isOn: Binding(get: { !app.prefs.hiddenLeagues.contains(l.id) }, set: { on in if on { app.prefs.hiddenLeagues.remove(l.id) } else { app.prefs.hiddenLeagues.insert(l.id) } })) {
-                            HStack(spacing: 12) { LeagueLogo(league: l, size: 30); Text(l.name).font(.body(16, .semibold)).foregroundStyle(Color.ink) }
-                        }.tint(.switchOn).frame(height: 54)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    Text("The leagues you follow. Turn one off to keep it out of All Events.").font(.body(15)).foregroundStyle(Color.soft)
+                    ForEach(groups, id: \.0) { title, leagues in
+                        SportHeading(title).padding(.top, 22).padding(.bottom, 4)
+                        ForEach(leagues) { l in
+                            Toggle(isOn: Binding(get: { !app.prefs.hiddenLeagues.contains(l.id) }, set: { on in if on { app.prefs.hiddenLeagues.remove(l.id) } else { app.prefs.hiddenLeagues.insert(l.id) } })) {
+                                HStack(spacing: 12) { LeagueLogo(league: l, size: 30); Text(l.name).font(.body(16, .semibold)).foregroundStyle(Color.ink) }
+                            }.tint(.switchOn).frame(height: 54)
+                        }
                     }
+                    Button { pick = true } label: { Text("Follow more leagues").font(.body(16, .semibold)).foregroundStyle(Color.ink).outlined(true) }.buttonStyle(.press).padding(.top, 18)
+                    Color.rule.frame(height: 1).padding(.vertical, 18)
+                    Toggle(isOn: $app.prefs.otherLeagues) { RowText(title: "Show other leagues too", detail: "Adds every league that has a game that day") }.tint(.switchOn)
                 }.padding(16)
             }
             .page("Edit league list")
             .toolbar { Button("Done") { dismiss() }.font(.body(17, .semibold)) }
-        }.tint(.accent)
+        }
+        .tint(.accent)
+        .sheet(isPresented: $pick) { PickTeams() }
+    }
+}
+
+struct SportHeading: View {
+    let title: String
+    init(_ t: String) { title = t }
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(Kind(rawValue: title)?.emoji ?? "🔎").font(.system(size: 17)).accessibilityHidden(true)
+            Text(title).font(.head(21)).foregroundStyle(Color.ink)
+        }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -585,31 +617,9 @@ private struct FollowingPage: View {
             }
             .padding(.bottom, 4)
             if list.isEmpty { Note("You don't follow anything yet. Pick your teams and leagues to fill My Sports.").padding(.horizontal, 16) }
-            ForEach(list) { f in
-                HStack(spacing: 12) {
-                    FollowBadge(follow: f, size: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(f.team?.short ?? f.league?.name ?? f.id).font(.head(20)).foregroundStyle(Color.ink).lineLimit(1)
-                        Text(f.team.map { app.table($0)?.name ?? $0.kind.rawValue } ?? f.league?.kind.rawValue ?? "Any game with this name").font(.body(14, .semibold)).foregroundStyle(Color(hex: 0xB4B7BC)).lineLimit(1)
-                    }
-                    Spacer()
-                    Menu {
-                        Button { move(f, to: 0) } label: { Label("Move to the top", systemImage: "arrow.up.to.line") }
-                        Button { move(f, by: -1) } label: { Label("Move up", systemImage: "arrow.up") }
-                        Button { move(f, by: 1) } label: { Label("Move down", systemImage: "arrow.down") }
-                    } label: { Image(systemName: "equal").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.soft).frame(width: 44, height: 48) }
-                        .accessibilityLabel("Move \(f.team?.short ?? f.league?.name ?? f.id)")
-                    Star(on: true, name: f.team?.short ?? f.league?.name ?? f.id) { withAnimation(.easeOut(duration: 0.2)) { app.toggle(f) } }
-                }
-                .padding(.leading, 13).padding(.trailing, 6).frame(height: 68)
-                .background(FollowBack(follow: f))
-                .draggable(f.id)
-                .dropDestination(for: String.self) { ids, _ in
-                    guard let id = ids.first, let from = app.prefs.following.first(where: { $0.id == id }), let to = app.prefs.following.firstIndex(where: { $0.id == f.id }) else { return false }
-                    move(from, to: to)
-                    return true
-                }
-                .padding(.horizontal, 16)
+            ForEach(app.prefs.sections, id: \.title) { section in
+                SportHeading(section.title).padding(.horizontal, 16).padding(.top, 10)
+                ForEach(section.items) { row($0) }
             }
             if !app.prefs.excludes.isEmpty {
                 Title("Excluded").padding(.top, 10)
@@ -617,6 +627,9 @@ private struct FollowingPage: View {
             }
         }
         .sheet(isPresented: $pick) { PickTeams() }
+        #if targetEnvironment(simulator)
+        .onAppear { pick = Demo.wants("Pick teams") }
+        #endif
         .alert("Follow a name", isPresented: $naming) {
             TextField("Copa America, Verstappen, …", text: $text)
             Button("Follow") { let t = text.trimmingCharacters(in: .whitespaces); if !t.isEmpty && !list.contains(where: { $0.id == t }) { app.prefs.following.append(Follow(name: t)) } }
@@ -627,6 +640,33 @@ private struct FollowingPage: View {
             Button("Exclude") { let t = text.trimmingCharacters(in: .whitespaces); if !t.isEmpty && !app.prefs.excludes.contains(t) { app.prefs.excludes.append(t) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Games with these words are left out everywhere.") }
+    }
+
+    private func row(_ f: Follow) -> some View {
+        HStack(spacing: 12) {
+            FollowBadge(follow: f, size: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(f.title).font(.head(20)).foregroundStyle(Color.ink).lineLimit(1)
+                Text(f.team.map { app.table($0)?.name ?? "Team" } ?? (f.league == nil ? "Any game with this name" : "League")).font(.body(14, .semibold)).foregroundStyle(Color(hex: 0xB4B7BC)).lineLimit(1)
+            }
+            Spacer()
+            Menu {
+                Button { move(f, by: -999) } label: { Label("Move to the top", systemImage: "arrow.up.to.line") }
+                Button { move(f, by: -1) } label: { Label("Move up", systemImage: "arrow.up") }
+                Button { move(f, by: 1) } label: { Label("Move down", systemImage: "arrow.down") }
+            } label: { Image(systemName: "equal").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.soft).frame(width: 44, height: 48) }
+                .accessibilityLabel("Move \(f.title)")
+            Star(on: true, name: f.title) { withAnimation(.easeOut(duration: 0.2)) { app.toggle(f) } }
+        }
+        .padding(.leading, 13).padding(.trailing, 6).frame(height: 68)
+        .background(FollowBack(follow: f))
+        .draggable(f.id)
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first, let from = app.prefs.following.first(where: { $0.id == id }), let to = app.prefs.following.firstIndex(where: { $0.id == f.id }) else { return false }
+            move(from, to: to)
+            return true
+        }
+        .padding(.horizontal, 16)
     }
 
     private func chip(_ t: String, _ go: @escaping () -> Void) -> some View {
@@ -640,7 +680,13 @@ private struct FollowingPage: View {
             app.prefs.following = l
         }
     }
-    private func move(_ f: Follow, by d: Int) { if let i = app.prefs.following.firstIndex(where: { $0.id == f.id }) { move(f, to: i + d) } }
+    /// Moves inside its own sport.
+    private func move(_ f: Follow, by d: Int) {
+        let group = app.prefs.following.filter { $0.section == f.section }
+        guard let i = group.firstIndex(where: { $0.id == f.id }) else { return }
+        let other = group[min(max(0, i + d), group.count - 1)]
+        if other.id != f.id, let to = app.prefs.following.firstIndex(where: { $0.id == other.id }) { move(f, to: to) }
+    }
 }
 
 private struct PickTeams: View {
@@ -648,6 +694,7 @@ private struct PickTeams: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var open = ""
+    @State private var sport = "All"
 
     var body: some View {
         let q = Words.fold(query).trimmingCharacters(in: .whitespaces)
@@ -656,30 +703,15 @@ private struct PickTeams: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     TextField("", text: $query, prompt: Text("Find a team or league").foregroundStyle(Color.soft)).font(.body(16, .semibold)).foregroundStyle(Color.ink).autocorrectionDisabled()
                         .padding(.horizontal, 16).frame(height: 48).background(Color.chip, in: Capsule()).padding(.bottom, 6)
+                    Chips(items: ["All"] + Kind.allCases.map(\.rawValue), label: { k in Kind(rawValue: k).map { "\($0.emoji) \(k)" } ?? k }, pick: $sport).padding(.horizontal, -16)
                     if !q.isEmpty {
                         ForEach(found(q)) { FollowRow(team: $0) }
                     }
-                    ForEach(League.all.filter { q.isEmpty || Words.fold($0.name).contains(q) }) { l in
-                        let table = TableLeague.of(l)
-                        HStack(spacing: 12) {
-                            Button {
-                                open = open == l.id ? "" : l.id
-                                if let table { Task { await app.loadTable(table) } }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    LeagueLogo(league: l, size: 32)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(l.name).font(.body(17, .semibold)).foregroundStyle(Color.ink).lineLimit(1)
-                                        if table != nil { Text(open == l.id ? "Hide teams" : "Show teams").font(.body(13)).foregroundStyle(Color.soft) }
-                                    }
-                                    Spacer()
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.press).disabled(table == nil)
-                            Star(on: app.follows(l), name: l.name) { app.toggle(l) }
-                        }
-                        .padding(.leading, 12).frame(height: 58).background(Color.card, in: RoundedRectangle(cornerRadius: 20))
-                        if open == l.id, let table {
-                            ForEach((app.tables[table.path] ?? []).flatMap(\.rows).map(\.team).sorted { $0.name < $1.name }) { FollowRow(team: $0).padding(.leading, 12) }
+                    ForEach(Kind.allCases.filter { sport == "All" || sport == $0.rawValue }) { k in
+                        let leagues = League.all.filter { $0.kind == k && (q.isEmpty || Words.fold($0.name).contains(q)) }
+                        if !leagues.isEmpty {
+                            SportHeading(k.rawValue).padding(.top, 14)
+                            ForEach(leagues) { row($0) }
                         }
                     }
                 }.padding(16)
@@ -689,6 +721,30 @@ private struct PickTeams: View {
             .toolbar { Button("Done") { dismiss() }.font(.body(17, .semibold)) }
         }.tint(.accent)
         .task { for l in TableLeague.all { await app.loadTable(l) } }
+    }
+
+    @ViewBuilder private func row(_ l: League) -> some View {
+        let table = TableLeague.of(l)
+        HStack(spacing: 12) {
+            Button {
+                open = open == l.id ? "" : l.id
+                if let table { Task { await app.loadTable(table) } }
+            } label: {
+                HStack(spacing: 12) {
+                    LeagueLogo(league: l, size: 32)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(l.name).font(.body(17, .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                        if table != nil { Text(open == l.id ? "Hide teams" : "Show teams").font(.body(13)).foregroundStyle(Color.soft) }
+                    }
+                    Spacer()
+                }.contentShape(Rectangle())
+            }.buttonStyle(.press).disabled(table == nil)
+            Star(on: app.follows(l), name: l.name) { app.toggle(l) }
+        }
+        .padding(.leading, 12).frame(height: 58).background(Color.card, in: RoundedRectangle(cornerRadius: 20))
+        if open == l.id, let table {
+            ForEach((app.tables[table.path] ?? []).flatMap(\.rows).map(\.team).sorted { $0.name < $1.name }) { FollowRow(team: $0).padding(.leading, 12) }
+        }
     }
 
     private func found(_ q: String) -> [Team] {

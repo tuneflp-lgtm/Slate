@@ -10,6 +10,7 @@ struct Prefs: Codable, Equatable {
     var seeded = false
     var excludes: [String] = []
     var hiddenLeagues: Set<String> = []
+    var otherLeagues = false
     var networks: [String: String] = [:]
     var answers: [String: String] = [:]
     var reminders: Set<String> = []
@@ -52,6 +53,14 @@ struct Prefs: Codable, Equatable {
         var icon: String { self == .channels ? "tv.fill" : self == .tables ? "list.number" : "sportscourt.fill" }
     }
 
+    /// What the user follows, by sport. The sport of the first entry comes first.
+    var sections: [(title: String, items: [Follow])] {
+        var out: [(title: String, items: [Follow])] = []
+        for f in following {
+            if let i = out.firstIndex(where: { $0.title == f.section }) { out[i].items.append(f) } else { out.append((f.section, [f])) }
+        }
+        return out
+    }
     var follows: [Team] { following.compactMap(\.team) }
     var leagues: [League] { following.compactMap(\.league) }
     var names: [String] { following.filter { $0.kind == .name }.map(\.id) }
@@ -79,6 +88,9 @@ struct Follow: Codable, Identifiable, Equatable {
     init(_ t: Team) { kind = .team; id = t.id; team = t }
     init(_ l: League) { kind = .league; id = "league-" + l.id; league = l }
     init(name: String) { kind = .name; id = name }
+    var title: String { team?.short ?? league?.name ?? id }
+    /// The heading it goes under.
+    var section: String { (team?.kind ?? league?.kind)?.rawValue ?? "Names" }
 }
 
 struct Playlist: Codable, Identifiable, Equatable {

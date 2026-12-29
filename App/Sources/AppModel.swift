@@ -184,7 +184,8 @@ final class AppModel {
         let old = starts[c.id]
         // A running average, so one slow evening does not push a good channel down.
         starts[c.id] = Start(ms: old.map { ($0.ms + ms) / 2 } ?? ms, engine: engine)
-        hosts[c.playlist] = engine
+        // One odd channel should not take a whole playlist away from Apple's player.
+        if engine == .apple || hosts[c.playlist] == nil { hosts[c.playlist] = engine }
         Disk.save("starts.json", starts); Disk.save("hosts.json", hosts)
     }
 
@@ -576,6 +577,9 @@ final class AppModel {
         Disk.save("prefs.json", prefs)
         if prefs.filter != old.filter { Task { await refilter() } }
         else if prefs.answers != old.answers || prefs.useGuide != old.useGuide { Task { await relink() } }
+        // A newly picked sport brings its main leagues.
+        let new = League.starters(prefs.sports.filter { !old.sports.contains($0) }).filter { !follows($0) }
+        if prefs.seeded && old.seeded && !new.isEmpty { prefs.following += new.map(Follow.init) }
         if prefs.sports != old.sports { Task { await refreshGames(force: true); await loadAllTables() } }
         if prefs.delay != old.delay { apply() }
         if prefs.following != old.following { Task { aheadTime = .distantPast; await loadSchedules(); await loadAllTables(); await loadAhead(); await loadColors() } }
@@ -623,16 +627,20 @@ enum Demo {
         p.count = r.channels.count; p.synced = Date()
         Disk.save("playlists.json", [p])
     }
+    static func wants(_ s: String) -> Bool { env["SLATE_SHOW"] == s }
     @MainActor static func show(_ app: AppModel) async {
         let what = env["SLATE_SHOW"] ?? ""
         if app.prefs.follows.isEmpty, let t = app.games.first(where: { $0.sport == .soccer && $0.b != nil })?.b { app.toggle(t) }
         if let s = SportsView.Section(rawValue: what) { app.section = s }
+        if what == "Edit list" { app.section = .all }
+        if what == "Pick teams" { app.section = .following }
         if let t = Prefs.Tab(rawValue: what) { app.tab = t }
         if what == "Settings" { app.showSettings = true }
         try? await Task.sleep(for: .seconds(2))
         let g = app.games.first { app.hasStream($0) }
         if what == "Sheet" { app.sheet = g }
-        if what == "Play", let g { watch(g, app) }
+        if what == "Play" || what == "Mini", let g { watch(g, app) }
+        if what == "Mini" { try? await Task.sleep(for: .seconds(4)); app.player.mini = true }
     }
 }
 #endif

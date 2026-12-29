@@ -96,7 +96,7 @@ public struct Matcher {
                                                      "nhl net": "nhl network", "mlbn": "mlb network", "nba tv": "nba tv", "cbssn": "cbs sports network",
                                                      "btn": "big ten network", "secn": "sec network", "accn": "acc network"]
 
-    static let leagueWords: [Sport: Set<String>] = [.nba: ["nba"], .nhl: ["nhl"], .nfl: ["nfl"], .mlb: ["mlb"], .soccer: ["mls", "epl"], .college: ["ncaa", "ncaaf", "ncaab"]]
+    static let leagueWords: [Sport: Set<String>] = [.nba: ["nba"], .wnba: ["wnba"], .nhl: ["nhl"], .nfl: ["nfl"], .mlb: ["mlb"], .soccer: ["mls", "epl"], .college: ["ncaa", "ncaaf", "ncaab"]]
     static let eventWords: Set<String> = ["event", "live", "ppv", "vs", "match", "matchday", "game", "kickoff", "epl", "laliga", "liga", "ucl", "uel",
                                           "premier", "champions", "bundesliga", "serie", "ligue", "nba", "nhl", "nfl", "mlb", "mls", "ncaaf", "ncaab"]
     static let womenWords: Set<String> = ["women", "womens", "woman", "wsl", "femenino", "femenil", "feminine", "feminin", "frauen", "ladies", "nwsl", "wnba", "uwcl"]
@@ -204,7 +204,9 @@ public struct Matcher {
     /// Keeps a women's or youth channel away from the men's game of the same clubs, and the other way round.
     private func sameKind(_ g: Game, _ words: Set<String>) -> Bool {
         let own = Set(Words.words(g.league + " " + (g.a?.name ?? "") + " " + (g.b?.name ?? "")))
-        return own.isDisjoint(with: Self.womenWords) == words.isDisjoint(with: Self.womenWords)
+        // Nobody else shares the names of WNBA and NWSL teams, so their channels need no extra word.
+        let alone = (g.sport == .wnba || g.leagueID == "8301") && words.isDisjoint(with: Self.womenWords)
+        return (alone || own.isDisjoint(with: Self.womenWords) == words.isDisjoint(with: Self.womenWords))
             && own.isDisjoint(with: Self.youthWords) == words.isDisjoint(with: Self.youthWords)
     }
 

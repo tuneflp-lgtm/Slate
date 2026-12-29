@@ -30,6 +30,7 @@ struct SlateApp: App {
                 switch p {
                 case .active:
                     if app.prefs.faceID && locked { unlock() }
+                    app.player.cameBack()
                     if app.loaded { Task { await app.refreshGames(); if app.prefs.refreshOnOpen { await app.syncIfDue() } } }
                 case .background:
                     left = Date()
@@ -92,6 +93,8 @@ struct Root: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .bottom, spacing: 0) { TabStrip() }
+                // Keeps the clock and battery readable when the page scrolls.
+                .overlay(alignment: .top) { Color.ground.frame(height: 0).background(Color.ground.ignoresSafeArea(edges: .top)) }
                 .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             if app.player.open {
